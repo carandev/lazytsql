@@ -12,11 +12,19 @@ public static partial class BatchSplitter
     [GeneratedRegex(@"^\s*GO(?:\s+(?<count>\d+))?\s*(?:--.*)?$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex SeparatorPattern();
 
-    public static IReadOnlyList<SqlBatch> Split(string script)
+    /// <summary>Splits a SQL Server script; use the overload with a dialect for another provider.</summary>
+    public static IReadOnlyList<SqlBatch> Split(string script) => Split(script, SqlDialect.SqlServer);
+
+    /// <summary>
+    /// Splits <paramref name="script"/> the way <paramref name="dialect"/> separates batches. A provider without a batch
+    /// separator (Postgres) keeps the whole script in one batch, but its quoting rules are still scanned: <c>"..."</c>
+    /// quoted identifiers and <c>$$...$$</c> or <c>$tag$...$tag$</c> bodies are text, never a separator.
+    /// </summary>
+    public static IReadOnlyList<SqlBatch> Split(string script, SqlDialect dialect)
     {
         var batches = new List<SqlBatch>();
         var current = new StringBuilder();
-        var scanner = new LexicalState();
+        var scanner = new LexicalState(dialect);
         var batchStartLine = 1;
         var lineNumber = 0;
 
@@ -24,7 +32,7 @@ public static partial class BatchSplitter
         {
             lineNumber++;
 
-            if (scanner.IsNeutral && SeparatorPattern().Match(line) is { Success: true } separator)
+            if (dialect.HasBatchSeparator && scanner.IsNeutral && SeparatorPattern().Match(line) is { Success: true } separator)
             {
                 var count = separator.Groups["count"].Success ? int.Parse(separator.Groups["count"].Value) : 1;
                 AddBatch(batches, current, batchStartLine, count);
@@ -72,10 +80,22 @@ public static partial class BatchSplitter
     /// <summary>Tracks constructs that can span lines, where a GO line is plain text.</summary>
     private struct LexicalState
     {
+        private readonly bool _brackets;
+        private readonly bool _dollarQuotes;
         private int _blockCommentDepth;
         private char _openQuote;
+        private string? _dollarTag;
 
-        public readonly bool IsNeutral => _blockCommentDepth == 0 && _openQuote == '\0';
+        public LexicalState(SqlDialect dialect)
+        {
+            _brackets = dialect.Provider == DatabaseProvider.SqlServer;
+            _dollarQuotes = dialect.Provider == DatabaseProvider.Postgres;
+            _blockCommentDepth = 0;
+            _openQuote = '\0';
+            _dollarTag = null;
+        }
+
+        public readonly bool IsNeutral => _blockCommentDepth == 0 && _openQuote == '\0' && _dollarTag is null;
 
         public void Consume(string line)
         {
@@ -84,7 +104,14 @@ public static partial class BatchSplitter
                 var c = line[i];
                 var next = i + 1 < line.Length ? line[i + 1] : '\0';
 
-                if (_openQuote != '\0')
+                if (_dollarTag is { } tag)
+                {
+                    var end = line.IndexOf(tag, i, StringComparison.Ordinal);
+                    if (end < 0) return;
+                    i = end + tag.Length - 1;
+                    _dollarTag = null;
+                }
+                else if (_openQuote != '\0')
                 {
                     if (c == _openQuote)
                     {
@@ -112,9 +139,14 @@ public static partial class BatchSplitter
                 {
                     _openQuote = c;
                 }
-                else if (c == '[')
+                else if (_brackets && c == '[')
                 {
                     _openQuote = ']';
+                }
+                else if (_dollarQuotes && c == '$' && DollarQuote.TryRead(line, i, out var dollarTag))
+                {
+                    _dollarTag = dollarTag;
+                    i += dollarTag.Length - 1;
                 }
             }
         }

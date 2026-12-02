@@ -9,15 +9,24 @@ public sealed record UnsafeStatement(string Verb, int Line);
 /// Flags UPDATE and DELETE statements with no WHERE clause: run as-is, they touch every row in the table.
 /// A WHERE only inside a subquery or nested statement does not count. A statement that starts with a leading
 /// CTE (<c>WITH ... AS (...) UPDATE/DELETE ...</c>) is not checked, since its real verb is not the first word.
+/// Without a dialect it scans a SQL Server script.
 /// </summary>
 public static class DestructiveStatementScanner
 {
-    public static IReadOnlyList<UnsafeStatement> FindUnsafeStatements(string script)
+    /// <summary>Scans a SQL Server script; the overload with a dialect serves another provider.</summary>
+    public static IReadOnlyList<UnsafeStatement> FindUnsafeStatements(string script) =>
+        FindUnsafeStatements(script, SqlDialect.SqlServer);
+
+    /// <summary>
+    /// Scans a script written for <paramref name="dialect"/>. Postgres adds no batch separator, so <c>GO</c> is text,
+    /// and the words inside a <c>$$...$$</c> or <c>$tag$...$tag$</c> body are not statements.
+    /// </summary>
+    public static IReadOnlyList<UnsafeStatement> FindUnsafeStatements(string script, SqlDialect dialect)
     {
         var results = new List<UnsafeStatement>();
-        foreach (var batch in BatchSplitter.Split(script))
+        foreach (var batch in BatchSplitter.Split(script, dialect))
         {
-            foreach (var found in ScanBatch(batch.Text))
+            foreach (var found in ScanBatch(batch.Text, dialect))
             {
                 results.Add(new UnsafeStatement(found.Verb, batch.StartLine + found.Line - 1));
             }
@@ -26,8 +35,10 @@ public static class DestructiveStatementScanner
         return results;
     }
 
-    private static IReadOnlyList<UnsafeStatement> ScanBatch(string text)
+    private static IReadOnlyList<UnsafeStatement> ScanBatch(string text, SqlDialect dialect)
     {
+        var brackets = dialect.Provider == DatabaseProvider.SqlServer;
+        var postgres = dialect.Provider == DatabaseProvider.Postgres;
         var results = new List<UnsafeStatement>();
         var line = 1;
         var parenDepth = 0;
@@ -113,7 +124,7 @@ public static class DestructiveStatementScanner
                 continue;
             }
 
-            if (c == '[')
+            if (brackets && c == '[')
             {
                 var end = text.IndexOf(']', i + 1);
                 i = end < 0 ? text.Length : end + 1;
@@ -122,6 +133,16 @@ public static class DestructiveStatementScanner
 
             if (c == '(') { parenDepth++; i++; continue; }
             if (c == ')') { parenDepth = Math.Max(0, parenDepth - 1); i++; continue; }
+
+            // Postgres reads $$...$$ and $tag$...$tag$ as one string, whatever words its body holds.
+            if (postgres && c == '$' && DollarQuote.TryRead(text, i, out var tag))
+            {
+                var close = text.IndexOf(tag, i + tag.Length, StringComparison.Ordinal);
+                var stop = close < 0 ? text.Length : close + tag.Length;
+                for (var j = i; j < stop; j++) if (text[j] == '\n') line++;
+                i = stop;
+                continue;
+            }
 
             if (c == ';')
             {

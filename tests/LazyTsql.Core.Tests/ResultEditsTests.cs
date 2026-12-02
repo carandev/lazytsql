@@ -204,4 +204,90 @@ public class ResultEditsTests
         Assert.Equal("changed", set.Rows[1][1]);
         Assert.Equal("changed", edits.Value(1, 1));
     }
+
+    // The same result as Joined(), described by Postgres: public instead of dbo and Postgres type names.
+    private static IReadOnlyList<SourceColumn> PostgresSource() =>
+    [
+        new("name", false, null, "public", "customers", "name", false, true, "text"),
+        new("note", false, null, "sales", "orders", "note", false, true, "text"),
+        new("id", false, null, "public", "customers", "id", true, true, "integer"),
+        new("oid", false, null, "sales", "orders", "oid", true, true, "integer"),
+        new("up", false, null, null, null, null, false, false, "text"),
+    ];
+
+    [Fact]
+    public void Postgres_updates_quoted_schema_and_table_inside_begin_commit()
+    {
+        var edits = ResultEdits.Create(Joined(), PostgresSource(), "shop", SqlDialect.Postgres);
+        edits.Set(2, 1, "it's late");
+
+        Assert.Equal("""
+            BEGIN;
+            DO $$
+            DECLARE
+                affected bigint;
+            BEGIN
+                UPDATE "sales"."orders" SET "note" = 'it''s late' WHERE "oid" = 12;
+                GET DIAGNOSTICS affected = ROW_COUNT;
+                IF affected <> 1 THEN
+                    RAISE EXCEPTION 'Row 3 no longer matches exactly one row of "sales"."orders". Nothing was saved.';
+                END IF;
+            END $$;
+            COMMIT;
+            """.ReplaceLineEndings("\n"), edits.Script());
+    }
+
+    [Fact]
+    public void Postgres_writes_every_changed_row_in_one_guarded_block()
+    {
+        var edits = ResultEdits.Create(Joined(), PostgresSource(), "shop", SqlDialect.Postgres);
+        edits.Set(0, 0, "Anna");
+        edits.Set(0, 1, null);
+        edits.Set(0, 3, 20);
+
+        Assert.Equal("""
+            BEGIN;
+            DO $$
+            DECLARE
+                affected bigint;
+            BEGIN
+                UPDATE "public"."customers" SET "name" = 'Anna' WHERE "id" = 1;
+                GET DIAGNOSTICS affected = ROW_COUNT;
+                IF affected <> 1 THEN
+                    RAISE EXCEPTION 'Row 1 no longer matches exactly one row of "public"."customers". Nothing was saved.';
+                END IF;
+                UPDATE "sales"."orders" SET "note" = NULL, "oid" = 20 WHERE "oid" = 10;
+                GET DIAGNOSTICS affected = ROW_COUNT;
+                IF affected <> 1 THEN
+                    RAISE EXCEPTION 'Row 1 no longer matches exactly one row of "sales"."orders". Nothing was saved.';
+                END IF;
+            END $$;
+            COMMIT;
+            """.ReplaceLineEndings("\n"), edits.Script());
+    }
+
+    [Fact]
+    public void Postgres_read_only_reasons_quote_with_double_quotes()
+    {
+        var set = new ResultSet([new("name", "text")], [["Ana"]], false);
+        var edits = ResultEdits.Create(set, [
+            new("name", false, null, "public", "customers", "name", false, true, "text"),
+            new("id", true, null, "public", "customers", "id", true, true, "integer"),
+        ], "shop", SqlDialect.Postgres);
+
+        Assert.Equal("name cannot be changed: add \"public\".\"customers\"'s key column id to the query.", edits.ReadOnlyReason(0));
+    }
+
+    [Fact]
+    public void A_Postgres_column_type_without_a_literal_is_read_only()
+    {
+        var set = new ResultSet([new("id", "integer"), new("wait", "interval")], [[1, "1 day"]], false);
+        var edits = ResultEdits.Create(set, [
+            new("id", false, null, "public", "customers", "id", true, true, "integer"),
+            new("wait", false, null, "public", "customers", "wait", false, true, "interval"),
+        ], "shop", SqlDialect.Postgres);
+
+        Assert.Null(edits.ReadOnlyReason(0));
+        Assert.Equal("wait cannot be changed here: lazytsql cannot write interval values.", edits.ReadOnlyReason(1));
+    }
 }

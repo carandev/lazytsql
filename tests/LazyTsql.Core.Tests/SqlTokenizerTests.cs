@@ -51,4 +51,60 @@ public class SqlTokenizerTests
     {
         Assert.Equal(["KKKKKKPSSSS", "SSSS"], Kinds("SELECT 'abc", "from"));
     }
+
+    // The same classification, with the gives dialect's keywords and quoting rules.
+    private static string[] KindsWith(SqlDialect dialect, params string[] lines) =>
+        SqlTokenizer.Classify(lines, dialect).Select(line => new string(line.Select(kind => "PKSCNV"[(int)kind]).ToArray())).ToArray();
+
+    [Fact]
+    public void Classify_without_a_dialect_is_SQL_Server()
+    {
+        Assert.Equal(
+            Kinds("select [a b], \"from\" -- x"),
+            KindsWith(SqlDialect.SqlServer, "select [a b], \"from\" -- x"));
+    }
+
+    [Fact]
+    public void Postgres_reads_brackets_as_punctuation_so_a_bracketed_keyword_stays_a_keyword()
+    {
+        Assert.Equal(["KKKKKKPPPPPPPPP"], Kinds("SELECT [select]"));
+        Assert.Equal(["KKKKKK" + "PP" + "KKKKKK" + "P"], KindsWith(SqlDialect.Postgres, "SELECT [select]"));
+    }
+
+    [Fact]
+    public void Postgres_highlights_its_own_keywords()
+    {
+        // LIMIT 10 RETURNING id ILIKE 'x'
+        var expected = "KKKKK" + "P" + "NN" + "P" + new string('K', 9) + "P" + "PP" + "P" + "KKKKK" + "P" + "SSS";
+
+        Assert.Equal([expected], KindsWith(SqlDialect.Postgres, "LIMIT 10 RETURNING id ILIKE 'x'"));
+        // SQL Server knows none of those words: only the number and the string stand out.
+        Assert.Equal(
+            [new string('P', 5) + "P" + "NN" + "P" + new string('P', 9) + "P" + "PP" + "P" + new string('P', 5) + "P" + "SSS"],
+            Kinds("LIMIT 10 RETURNING id ILIKE 'x'"));
+    }
+
+    [Fact]
+    public void Postgres_dollar_quoted_bodies_are_one_string_token()
+    {
+        var expected = "KKKKKK" + "P" + new string('S', "$$ DELETE FROM t $$".Length);
+
+        Assert.Equal([expected], KindsWith(SqlDialect.Postgres, "SELECT $$ DELETE FROM t $$"));
+        Assert.Equal(
+            ["KK" + "P" + "SSSSSS", new string('S', "DELETE FROM t;".Length), "SSSSSS" + "P"],
+            KindsWith(SqlDialect.Postgres, "DO $body$", "DELETE FROM t;", "$body$;"));
+    }
+
+    [Fact]
+    public void Postgres_positional_parameters_are_not_dollar_quotes()
+    {
+        Assert.Equal(["KKKKK" + new string('P', 7) + "N"], KindsWith(SqlDialect.Postgres, "WHERE id = $1"));
+    }
+
+    [Fact]
+    public void SQL_Server_keeps_dollar_signs_inside_words()
+    {
+        // On SQL Server a $ is part of the word around it, never the start of a string.
+        Assert.Equal(["KKKKKK" + new string('P', "SELECT $tag$ a_b$ ".Length - 6)], Kinds("SELECT $tag$ a_b$ "));
+    }
 }
