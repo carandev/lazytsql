@@ -223,16 +223,16 @@ public class ResultEditsTests
 
         Assert.Equal("""
             BEGIN;
-            DO $$
+            DO $lazytsql$
             DECLARE
                 affected bigint;
             BEGIN
                 UPDATE "sales"."orders" SET "note" = 'it''s late' WHERE "oid" = 12;
                 GET DIAGNOSTICS affected = ROW_COUNT;
                 IF affected <> 1 THEN
-                    RAISE EXCEPTION 'Row 3 no longer matches exactly one row of "sales"."orders". Nothing was saved.';
+                    RAISE EXCEPTION USING MESSAGE = 'Row 3 no longer matches exactly one row of "sales"."orders". Nothing was saved.';
                 END IF;
-            END $$;
+            END $lazytsql$;
             COMMIT;
             """.ReplaceLineEndings("\n"), edits.Script());
     }
@@ -247,23 +247,38 @@ public class ResultEditsTests
 
         Assert.Equal("""
             BEGIN;
-            DO $$
+            DO $lazytsql$
             DECLARE
                 affected bigint;
             BEGIN
                 UPDATE "public"."customers" SET "name" = 'Anna' WHERE "id" = 1;
                 GET DIAGNOSTICS affected = ROW_COUNT;
                 IF affected <> 1 THEN
-                    RAISE EXCEPTION 'Row 1 no longer matches exactly one row of "public"."customers". Nothing was saved.';
+                    RAISE EXCEPTION USING MESSAGE = 'Row 1 no longer matches exactly one row of "public"."customers". Nothing was saved.';
                 END IF;
                 UPDATE "sales"."orders" SET "note" = NULL, "oid" = 20 WHERE "oid" = 10;
                 GET DIAGNOSTICS affected = ROW_COUNT;
                 IF affected <> 1 THEN
-                    RAISE EXCEPTION 'Row 1 no longer matches exactly one row of "sales"."orders". Nothing was saved.';
+                    RAISE EXCEPTION USING MESSAGE = 'Row 1 no longer matches exactly one row of "sales"."orders". Nothing was saved.';
                 END IF;
-            END $$;
+            END $lazytsql$;
             COMMIT;
             """.ReplaceLineEndings("\n"), edits.Script());
+    }
+
+    [Fact]
+    public void Postgres_edit_of_a_value_holding_a_dollar_quote_stays_in_one_block()
+    {
+        var edits = ResultEdits.Create(Joined(), PostgresSource(), "shop", SqlDialect.Postgres);
+        edits.Set(2, 1, "5 $$ 6 and $lazytsql$ 7");
+
+        var script = edits.Script();
+
+        // One DO block, opened and closed by the same tag, which the literal value does not contain.
+        var tag = script.Split('\n').Single(line => line.StartsWith("DO ", StringComparison.Ordinal))[3..];
+        Assert.Equal(2, script.Split(tag).Length - 1);
+        Assert.Contains("UPDATE \"sales\".\"orders\" SET \"note\" = '5 $$ 6 and $lazytsql$ 7' WHERE \"oid\" = 12;", script, StringComparison.Ordinal);
+        Assert.EndsWith("END " + tag + ";\nCOMMIT;", script, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -31,7 +31,7 @@ public static class ConnectionResolver
         || IsPostgresUri(value);
 
     /// <summary>Whether the value is a URI-shaped PostgreSQL connection string.</summary>
-    private static bool IsPostgresUri(string value) =>
+    internal static bool IsPostgresUri(string value) =>
         value.TrimStart().StartsWith("postgres://", StringComparison.OrdinalIgnoreCase)
         || value.TrimStart().StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase);
 

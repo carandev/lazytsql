@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace LazyTsql.Core.Connections;
@@ -9,6 +10,8 @@ public sealed record ConnectionProfile(
     bool IsProduction = false,
     DatabaseProvider Provider = DatabaseProvider.SqlServer)
 {
+    /// <summary>The dialect <see cref="Provider"/> implies; computed, so it is never written to the store.</summary>
+    [JsonIgnore]
     public SqlDialect Dialect => SqlDialect.For(Provider);
 }
 

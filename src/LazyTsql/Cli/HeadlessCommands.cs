@@ -150,7 +150,11 @@ public sealed class HeadlessCommands(
                 foreach (var profile in store.Load()) stdout.WriteLine(profile.Name);
                 return 0;
             case "add" when args.Positionals.Count == 3:
-                store.Upsert(new ConnectionProfile(args.Positionals[1], args.Positionals[2]));
+                // The saved string decides the engine, so a postgres:// URI does not come back as SqlClient's.
+                store.Upsert(new ConnectionProfile(
+                    args.Positionals[1],
+                    args.Positionals[2],
+                    Provider: ConnectionResolver.IsPostgresUri(args.Positionals[2]) ? DatabaseProvider.Postgres : DatabaseProvider.SqlServer));
                 activity.Write(Source, $"Saved connection '{args.Positionals[1]}'");
                 stdout.WriteLine($"Saved '{args.Positionals[1]}' to {store.Path}");
                 return 0;

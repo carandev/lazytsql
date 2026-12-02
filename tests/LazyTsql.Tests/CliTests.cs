@@ -92,15 +92,31 @@ public sealed class CliTests : IDisposable
         Assert.Equal(DatabaseProvider.Postgres, loaded["pg"].Provider);
         Assert.Equal(DatabaseProvider.SqlServer, loaded["legacy"].Provider);
 
+        // A file written before the computed dialect was kept out of the store still loads.
         File.WriteAllText(Store.Path, """
             [
-              { "name": "older", "connectionString": "Server=db;" }
+              { "name": "older", "connectionString": "Server=db;", "dialect": { "provider": 1 } }
             ]
             """);
 
         var deserialized = Assert.Single(Store.Load());
         Assert.Equal("older", deserialized.Name);
         Assert.Equal(DatabaseProvider.SqlServer, deserialized.Provider);
+        Assert.Equal(DatabaseProvider.SqlServer, deserialized.Dialect.Provider);
+    }
+
+    [Fact]
+    public void Saved_profile_file_holds_no_computed_dialect()
+    {
+        Store.Upsert(new ConnectionProfile("pg", "Host=dbhost;Database=shop;", Provider: DatabaseProvider.Postgres));
+
+        var json = File.ReadAllText(Store.Path);
+        Assert.DoesNotContain("\"dialect\"", json, StringComparison.OrdinalIgnoreCase);
+        Assert.True(json.Length < 500, json);
+
+        var loaded = Assert.Single(Store.Load());
+        Assert.Equal(DatabaseProvider.Postgres, loaded.Provider);
+        Assert.Equal(DatabaseProvider.Postgres, loaded.Dialect.Provider);
     }
 
     [Fact]

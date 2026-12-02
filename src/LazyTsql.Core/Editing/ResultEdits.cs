@@ -106,9 +106,10 @@ public sealed class ResultEdits
     /// <summary>
     /// One UPDATE per changed row of each table, found by the key values the result read. The whole script is one
     /// transaction, rolled back unless every UPDATE changed exactly one row: a row deleted or re-keyed since the query
-    /// ran saves nothing instead of saving part of the changes. On SQL Server it refuses to run inside a transaction
-    /// already open in the session, whose work its rollback would undo and whose later rollback would undo the saved
-    /// changes; Postgres raises, which aborts the script's own transaction, and so does SQL Server's guard.
+    /// ran saves nothing instead of saving part of the changes. On SQL Server the script also refuses to run inside a
+    /// transaction already open in the session, whose work its rollback and the session's later rollback would undo.
+    /// Postgres has no such guard: its opening <c>BEGIN;</c> is a no-op inside a transaction already open, so the script
+    /// joins that transaction and its closing <c>COMMIT;</c> commits the work still pending there as well.
     /// </summary>
     public string Script()
     {
@@ -138,24 +139,35 @@ public sealed class ResultEdits
     /// <summary>
     /// The same one-transaction script for Postgres. Its statements run inside one <c>DO</c> block, so each UPDATE's row
     /// count is read with <c>GET DIAGNOSTICS</c> and a mismatch raises: the exception aborts the transaction, so the
-    /// closing <c>COMMIT</c> rolls everything back instead of saving part of the changes.
+    /// closing <c>COMMIT</c> rolls everything back instead of saving part of the changes. The block is dollar-quoted with
+    /// a tag no literal in it contains, so a written value holding <c>$$</c> cannot close it early, and the message
+    /// travels as <c>MESSAGE</c> rather than as a format string, so a <c>%</c> in a name is not read as a placeholder.
     /// </summary>
     private string PostgresScript(IEnumerable<IGrouping<(int Row, Table Table), KeyValuePair<(int Row, int Column), object?>>> changes)
     {
-        var script = new StringBuilder("BEGIN;\nDO $$\nDECLARE\n    affected bigint;\nBEGIN\n");
+        var body = new StringBuilder("DECLARE\n    affected bigint;\nBEGIN\n");
         foreach (var change in changes)
         {
             var (row, table) = change.Key;
             var message = $"Row {row + 1} no longer matches exactly one row of {table.Name}. Nothing was saved.";
-            script.Append($"    UPDATE {table.Name} SET {Assignments(change, _dialect)} WHERE {Keys(row, table, _dialect)};\n");
-            script.Append("    GET DIAGNOSTICS affected = ROW_COUNT;\n");
-            script.Append("    IF affected <> 1 THEN\n");
-            script.Append($"        RAISE EXCEPTION {SqlValue.Literal(message, "text", _dialect)};\n");
-            script.Append("    END IF;\n");
+            body.Append($"    UPDATE {table.Name} SET {Assignments(change, _dialect)} WHERE {Keys(row, table, _dialect)};\n");
+            body.Append("    GET DIAGNOSTICS affected = ROW_COUNT;\n");
+            body.Append("    IF affected <> 1 THEN\n");
+            body.Append($"        RAISE EXCEPTION USING MESSAGE = {SqlValue.Literal(message, "text", _dialect)};\n");
+            body.Append("    END IF;\n");
         }
 
-        script.Append("END $$;\nCOMMIT;");
-        return script.ToString();
+        body.Append("END ");
+        var tag = TagFor(body.ToString());
+        return $"BEGIN;\nDO {tag}\n{body}{tag};\nCOMMIT;";
+    }
+
+    /// <summary>The tag that dollar-quotes <paramref name="body"/>: <c>$lazytsql$</c>, numbered up while a value holds it.</summary>
+    private static string TagFor(string body)
+    {
+        var tag = "$lazytsql$";
+        for (var suffix = 2; body.Contains(tag, StringComparison.Ordinal); suffix++) tag = $"$lazytsql{suffix}$";
+        return tag;
     }
 
     private string Assignments(IGrouping<(int Row, Table Table), KeyValuePair<(int Row, int Column), object?>> change, SqlDialect dialect) =>

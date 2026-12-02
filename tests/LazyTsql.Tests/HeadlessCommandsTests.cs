@@ -183,6 +183,27 @@ public sealed class HeadlessCommandsTests : IDisposable
     }
 
     [Fact]
+    public void Connections_add_saves_a_postgres_uri_with_the_postgres_provider()
+    {
+        var exitCode = Commands().Connections(CliArguments.Parse(["connections", "add", "pg", "postgres://app@dbhost/shop"]));
+
+        Assert.Equal(0, exitCode);
+        var profile = Assert.Single(new FileConnectionStore(Path.Combine(_directory, "connections.json")).Load());
+        Assert.Equal(DatabaseProvider.Postgres, profile.Provider);
+        Assert.Equal("postgres://app@dbhost/shop", profile.ConnectionString);
+    }
+
+    [Fact]
+    public void Connections_add_keeps_a_keyword_string_on_sqlserver()
+    {
+        var exitCode = Commands().Connections(CliArguments.Parse(["connections", "add", "dev", "Server=db1;Database=shop;"]));
+
+        Assert.Equal(0, exitCode);
+        var profile = Assert.Single(new FileConnectionStore(Path.Combine(_directory, "connections.json")).Load());
+        Assert.Equal(DatabaseProvider.SqlServer, profile.Provider);
+    }
+
+    [Fact]
     public async Task A_saved_profile_names_the_provider_of_its_connection()
     {
         new FileConnectionStore(Path.Combine(_directory, "connections.json"))

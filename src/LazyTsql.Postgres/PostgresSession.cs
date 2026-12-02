@@ -180,7 +180,7 @@ internal sealed class PostgresSession : IDatabaseSession
                    COALESCE(pk.is_key, false) AS is_primary_key
             FROM information_schema.columns c
             LEFT JOIN (
-                SELECT a.attname AS column_name
+                SELECT a.attname AS column_name, true AS is_key
                 FROM pg_catalog.pg_attribute a
                 JOIN pg_catalog.pg_class cl ON cl.oid = a.attrelid
                 JOIN pg_catalog.pg_namespace n ON n.oid = cl.relnamespace
