@@ -2,7 +2,15 @@ using System.Text.RegularExpressions;
 
 namespace LazyTsql.Core.Connections;
 
-public sealed record ConnectionProfile(string Name, string ConnectionString, bool IsProduction = false);
+/// <summary>A named connection; an existing file without a <c>provider</c> field keeps meaning SQL Server.</summary>
+public sealed record ConnectionProfile(
+    string Name,
+    string ConnectionString,
+    bool IsProduction = false,
+    DatabaseProvider Provider = DatabaseProvider.SqlServer)
+{
+    public SqlDialect Dialect => SqlDialect.For(Provider);
+}
 
 public static partial class ConnectionStringResolver
 {

@@ -19,13 +19,19 @@ public static class ConnectionResolver
 
         var profile = store.Load().FirstOrDefault(p => p.Name.Equals(value, StringComparison.OrdinalIgnoreCase));
         var connectionString = profile?.ConnectionString
-            ?? (value.Contains('=') ? value : throw new CliException($"Unknown connection '{value}'. Run 'lazytsql connections list'."));
+            ?? (IsRawConnectionString(value) ? value : throw new CliException($"Unknown connection '{value}'. Run 'lazytsql connections list'."));
 
         return ConnectionStringResolver.Resolve(connectionString, getEnvironmentVariable);
     }
 
+    /// <summary>A raw connection string is a keyword string or a <c>postgres://</c> / <c>postgresql://</c> URI.</summary>
+    private static bool IsRawConnectionString(string value) =>
+        value.Contains('=')
+        || value.StartsWith("postgres://", StringComparison.OrdinalIgnoreCase)
+        || value.StartsWith("postgresql://", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>
-    /// Name to show for <c>-c</c>: the saved profile name, or <c>server/database</c> for a raw connection string,
+    /// Name to show for <c>-c</c>: the saved profile name, or <c>host[:port]/database</c> for a raw connection string,
     /// which may carry a password and must never reach the screen.
     /// </summary>
     public static string DisplayName(string? option, FileConnectionStore store)
@@ -36,15 +42,22 @@ public static class ConnectionResolver
         try
         {
             var builder = new DbConnectionStringBuilder { ConnectionString = option };
-            var server = Value(builder, "Server", "Data Source", "Address", "Addr", "Network Address");
+            var server = Value(builder, "Server", "Host", "Data Source", "Address", "Addr", "Network Address");
+            if (server is null) return "connection string";
+
+            var host = WithPort(server, Value(builder, "Port"));
             var database = Value(builder, "Database", "Initial Catalog");
-            return server is null ? "connection string" : database is null ? server : $"{server}/{database}";
+            return database is null ? host : $"{host}/{database}";
         }
         catch (ArgumentException)
         {
             return "connection string";
         }
     }
+
+    /// <summary>Appends a separate <c>Port</c> key unless the server value already carries a port.</summary>
+    private static string WithPort(string server, string? port) =>
+        port is null || server.Contains(':') || server.Contains(',') ? server : $"{server}:{port}";
 
     private static string? Value(DbConnectionStringBuilder builder, params string[] keys) =>
         keys.Select(key => builder.TryGetValue(key, out var value) ? value?.ToString() : null)

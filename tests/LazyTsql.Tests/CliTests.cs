@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using LazyTsql.Cli;
+using LazyTsql.Core;
 using LazyTsql.Core.Batches;
 using LazyTsql.Core.Connections;
 using LazyTsql.Core.Execution;
@@ -47,6 +48,59 @@ public sealed class CliTests : IDisposable
         Assert.Equal("tcp:host", ConnectionResolver.DisplayName("Data Source=tcp:host;Pwd=s3cret!", store));
         Assert.Equal("connection string", ConnectionResolver.DisplayName("Password=s3cret!;=broken", store));
         Assert.Equal(ConnectionResolver.EnvironmentVariable, ConnectionResolver.DisplayName(null, store));
+    }
+
+    [Fact]
+    public void Display_name_reads_postgres_host_port_and_database()
+    {
+        var store = Store;
+
+        Assert.Equal("dbhost:5432/shop", ConnectionResolver.DisplayName("Host=dbhost;Port=5432;Database=shop;Username=app;Password=s3cret!", store));
+        Assert.Equal("dbhost/shop", ConnectionResolver.DisplayName("Host=dbhost;Database=shop;Password=s3cret!", store));
+        Assert.Equal("dbhost", ConnectionResolver.DisplayName("Host=dbhost;Password=s3cret!", store));
+        Assert.Equal("connection string", ConnectionResolver.DisplayName("postgres://app:s3cret!@dbhost:5432/shop", store));
+    }
+
+    [Fact]
+    public void Resolver_accepts_postgres_uris_as_raw_connection_strings()
+    {
+        Func<string, string?> env = _ => null;
+
+        Assert.Equal("postgres://app:s3cret!@dbhost:5432/shop", ConnectionResolver.Resolve("postgres://app:s3cret!@dbhost:5432/shop", Store, env));
+        Assert.Equal("postgresql://app@dbhost/shop", ConnectionResolver.Resolve("postgresql://app@dbhost/shop", Store, env));
+    }
+
+    [Fact]
+    public void Provider_option_selects_the_database_provider()
+    {
+        Assert.Equal(DatabaseProvider.Postgres, CliArguments.Parse(["schema", "--provider", "postgres", "public.users"]).GetProvider("--provider"));
+        Assert.Equal(DatabaseProvider.Postgres, CliArguments.Parse(["schema", "--provider", "POSTGRES"]).GetProvider("--provider"));
+        Assert.Equal(DatabaseProvider.SqlServer, CliArguments.Parse(["schema", "--provider", "sqlserver"]).GetProvider("--provider"));
+        Assert.Equal(DatabaseProvider.SqlServer, CliArguments.Parse(["schema", "public.users"]).GetProvider("--provider"));
+        Assert.Equal(DatabaseProvider.Postgres, CliArguments.Parse(["schema"]).GetProvider("--provider", DatabaseProvider.Postgres));
+        var error = Assert.Throws<CliException>(() => CliArguments.Parse(["schema", "--provider", "mysql"]).GetProvider("--provider"));
+        Assert.Contains("mysql", error.Message);
+    }
+
+    [Fact]
+    public void Store_round_trips_the_provider_and_defaults_missing_ones_to_sqlserver()
+    {
+        Store.Upsert(new ConnectionProfile("pg", "Host=dbhost;Database=shop;", Provider: DatabaseProvider.Postgres));
+        Store.Upsert(new ConnectionProfile("legacy", "Server=db;"));
+
+        var loaded = Store.Load().ToDictionary(p => p.Name);
+        Assert.Equal(DatabaseProvider.Postgres, loaded["pg"].Provider);
+        Assert.Equal(DatabaseProvider.SqlServer, loaded["legacy"].Provider);
+
+        File.WriteAllText(Store.Path, """
+            [
+              { "name": "older", "connectionString": "Server=db;" }
+            ]
+            """);
+
+        var deserialized = Assert.Single(Store.Load());
+        Assert.Equal("older", deserialized.Name);
+        Assert.Equal(DatabaseProvider.SqlServer, deserialized.Provider);
     }
 
     [Fact]
