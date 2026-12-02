@@ -1,3 +1,4 @@
+using LazyTsql.Core;
 using LazyTsql.Core.Completion;
 
 namespace LazyTsql.Tui;
@@ -17,14 +18,16 @@ internal sealed class DiagnosticsWorker(Action<Action> post)
     public Task Pending { get; private set; } = Task.CompletedTask;
 
     /// <summary>
-    /// Diagnoses <paramref name="lines"/> against a snapshot of <paramref name="catalog"/> after <paramref name="delay"/>,
-    /// then on the UI thread requests the names the snapshot did not have and passes the marks to <paramref name="show"/>.
+    /// Diagnoses <paramref name="lines"/> in <paramref name="dialect"/> against a snapshot of <paramref name="catalog"/>
+    /// after <paramref name="delay"/>, then on the UI thread requests the names the snapshot did not have and passes the
+    /// marks to <paramref name="show"/>.
     /// </summary>
     public void Schedule(
         IReadOnlyList<string> lines,
         SchemaCatalog catalog,
         string database,
         (int Row, int Column)? cursor,
+        SqlDialect dialect,
         TimeSpan delay,
         Action<IReadOnlyList<Diagnostic>> show)
     {
@@ -37,7 +40,7 @@ internal sealed class DiagnosticsWorker(Action<Action> post)
             try
             {
                 await Task.Delay(delay, cancellation.Token).ConfigureAwait(false);
-                var diagnostics = SqlCompletion.Diagnose(lines, snapshot, database, cursor);
+                var diagnostics = SqlCompletion.Diagnose(lines, snapshot, database, cursor, dialect);
                 if (cancellation.IsCancellationRequested) return;
                 post(() =>
                 {

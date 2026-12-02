@@ -1,6 +1,7 @@
 using LazyTsql.Cli;
 using LazyTsql.Core;
 using LazyTsql.Core.Batches;
+using LazyTsql.Core.Connections;
 using LazyTsql.Core.Editing;
 using LazyTsql.Core.Execution;
 using LazyTsql.Core.Schema;
@@ -14,11 +15,13 @@ public sealed class HeadlessCommandsTests : IDisposable
     private readonly StringWriter _stdout = new();
     private readonly StringWriter _stderr = new();
     private readonly FakeBacpacTool _bacpac = new();
+    private readonly FakeSession _session = new();
+    private readonly List<(DatabaseProvider Provider, string ConnectionString)> _opened = [];
 
     public void Dispose() => Directory.Delete(_directory, recursive: true);
 
     private HeadlessCommands Commands() => new(
-        new FakeConnector(),
+        provider => new FakeConnector(provider, _session, _opened),
         _bacpac,
         new FileConnectionStore(Path.Combine(_directory, "connections.json")),
         _stdout,
@@ -146,6 +149,100 @@ public sealed class HeadlessCommandsTests : IDisposable
         Assert.Empty(_stdout.ToString());
     }
 
+    [Theory]
+    [InlineData("postgres://app@dbhost:5432/shop", null, DatabaseProvider.Postgres)]
+    [InlineData("postgresql://app@dbhost/shop", null, DatabaseProvider.Postgres)]
+    [InlineData("Host=dbhost;Port=5432;Database=shop;Username=app", "postgres", DatabaseProvider.Postgres)]
+    [InlineData("Server=db1;", "postgres", DatabaseProvider.Postgres)]
+    [InlineData("Server=db1;", "sqlserver", DatabaseProvider.SqlServer)]
+    [InlineData("Server=db1;", null, DatabaseProvider.SqlServer)]
+    [InlineData("Host=dbhost;Database=shop;", null, DatabaseProvider.SqlServer)]
+    public async Task The_provider_comes_from_the_connection_string_then_the_option(string connection, string? provider, DatabaseProvider expected)
+    {
+        var args = new List<string> { "query", "-c", connection, "-q", "SELECT 1" };
+        if (provider is not null) args.AddRange(["--provider", provider]);
+
+        await Commands().QueryAsync(CliArguments.Parse(args), CancellationToken.None);
+
+        Assert.Equal(expected, _opened.Single().Provider);
+    }
+
+    [Fact]
+    public async Task A_postgres_uri_opens_with_the_keyword_string_the_driver_reads()
+    {
+        await Commands().QueryAsync(CliArguments.Parse(["query", "-c", "postgres://app:s3cret!@dbhost:5433/shop", "-q", "SELECT 1"]), CancellationToken.None);
+
+        var (provider, connectionString) = _opened.Single();
+        Assert.Equal(DatabaseProvider.Postgres, provider);
+        var builder = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = connectionString };
+        Assert.Equal("dbhost", builder["Host"]);
+        Assert.Equal("5433", builder["Port"]);
+        Assert.Equal("shop", builder["Database"]);
+        Assert.Equal("app", builder["Username"]);
+        Assert.Equal("s3cret!", builder["Password"]);
+    }
+
+    [Fact]
+    public async Task A_saved_profile_names_the_provider_of_its_connection()
+    {
+        new FileConnectionStore(Path.Combine(_directory, "connections.json"))
+            .Upsert(new ConnectionProfile("pg", "Host=dbhost;Database=shop;Username=app", Provider: DatabaseProvider.Postgres));
+
+        await Commands().QueryAsync(CliArguments.Parse(["query", "-c", "pg", "-q", "SELECT 1"]), CancellationToken.None);
+
+        Assert.Equal((DatabaseProvider.Postgres, "Host=dbhost;Database=shop;Username=app"), _opened.Single());
+    }
+
+    [Theory]
+    [InlineData(DatabaseProvider.Postgres, "public", "users")]
+    [InlineData(DatabaseProvider.Postgres, "public", "\"public\".\"users\"")]
+    [InlineData(DatabaseProvider.SqlServer, "dbo", "users")]
+    [InlineData(DatabaseProvider.SqlServer, "dbo", "[dbo].[users]")]
+    public async Task Schema_finds_an_object_whose_schema_is_left_out(DatabaseProvider provider, string schema, string positional)
+    {
+        _session.Objects = [new DbObject(schema, "users", DbObjectKind.Table)];
+
+        var exitCode = await Commands().SchemaAsync(CliArguments.Parse(
+            ["schema", "-c", "Server=db1;", "--provider", provider == DatabaseProvider.Postgres ? "postgres" : "sqlserver", positional]),
+            CancellationToken.None);
+
+        Assert.Equal(0, exitCode);
+        Assert.Contains("id", _stdout.ToString());
+    }
+
+    [Fact]
+    public async Task Schema_does_not_fall_back_to_the_other_providers_default_schema()
+    {
+        _session.Objects = [new DbObject("dbo", "users", DbObjectKind.Table)];
+
+        var arguments = CliArguments.Parse(["schema", "-c", "Server=db1;", "--provider", "postgres", "users"]);
+
+        var error = await Assert.ThrowsAsync<CliException>(() => Commands().SchemaAsync(arguments, CancellationToken.None));
+        Assert.Equal("Object 'users' was not found in the current database.", error.Message);
+    }
+
+    [Theory]
+    [InlineData("export")]
+    [InlineData("import")]
+    public async Task Bacpac_export_and_import_are_refused_on_a_postgres_connection(string command)
+    {
+        var file = Path.Combine(_directory, "shop.bacpac");
+        File.WriteAllText(file, "");
+        var commands = Commands();
+        var arguments = command == "export"
+            ? CliArguments.Parse(["export", "-c", "Host=dbhost;Database=shop;", "--provider", "postgres", "-d", "shop", file])
+            : CliArguments.Parse(["import", "-c", "postgres://app@dbhost/shop", "-d", "shop", file]);
+
+        var exitCode = command == "export"
+            ? await commands.ExportAsync(arguments, CancellationToken.None)
+            : await commands.ImportAsync(arguments, CancellationToken.None);
+
+        Assert.Equal(2, exitCode);
+        Assert.Equal("lazytsql: export/import (.bacpac) is SQL Server only.\n", _stderr.ToString().ReplaceLineEndings("\n"));
+        Assert.Empty(_stdout.ToString());
+        Assert.Empty(_bacpac.Calls);
+    }
+
     private sealed class FakeBacpacTool : IBacpacTool
     {
         public List<(string Action, string ConnectionString, string Database, string File)> Calls { get; } = [];
@@ -166,10 +263,16 @@ public sealed class HeadlessCommandsTests : IDisposable
         }
     }
 
-    private sealed class FakeConnector : IDatabaseConnector
+    private sealed class FakeConnector(
+        DatabaseProvider provider,
+        FakeSession session,
+        List<(DatabaseProvider Provider, string ConnectionString)> opened) : IDatabaseConnector
     {
-        public Task<IDatabaseSession> OpenAsync(string connectionString, CancellationToken cancellationToken) =>
-            Task.FromResult<IDatabaseSession>(new FakeSession());
+        public Task<IDatabaseSession> OpenAsync(string connectionString, CancellationToken cancellationToken)
+        {
+            opened.Add((provider, connectionString));
+            return Task.FromResult<IDatabaseSession>(session);
+        }
     }
 
     private sealed class FakeSession : IDatabaseSession
@@ -177,6 +280,8 @@ public sealed class HeadlessCommandsTests : IDisposable
         public string ServerVersion => "fake";
         public string CurrentDatabase => "master";
         public string? ConfiguredDatabase => null;
+
+        public IReadOnlyList<DbObject> Objects { get; set; } = [];
 
         public Task<BatchResult> ExecuteAsync(SqlBatch batch, QueryOptions options, CancellationToken cancellationToken)
         {
@@ -187,11 +292,12 @@ public sealed class HeadlessCommandsTests : IDisposable
         public Task<long> StreamResultSetAsync(SqlBatch batch, int resultSetIndex, IRowSink sink, QueryOptions options, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task ChangeDatabaseAsync(string database, CancellationToken cancellationToken) => Task.CompletedTask;
         public Task<IReadOnlyList<string>> GetDatabasesAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<IReadOnlyList<DbObject>> GetObjectsAsync(string database, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<IReadOnlyList<ColumnDefinition>> GetColumnsAsync(string database, DbObject table, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<IReadOnlyList<DbObject>> GetObjectsAsync(string database, CancellationToken cancellationToken) => Task.FromResult(Objects);
+        public Task<IReadOnlyList<ColumnDefinition>> GetColumnsAsync(string database, DbObject table, CancellationToken cancellationToken) =>
+            Task.FromResult<IReadOnlyList<ColumnDefinition>>([new ColumnDefinition("id", "int", false, true, false)]);
         public Task<IReadOnlyList<ForeignKey>> GetForeignKeysAsync(string database, CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task<IReadOnlyList<DbObject>> GetSynonymsAsync(string database, CancellationToken cancellationToken) => throw new NotSupportedException();
-        public Task<string> GetDefinitionAsync(DbObject routine, CancellationToken cancellationToken) => throw new NotSupportedException();
+        public Task<string> GetDefinitionAsync(DbObject routine, CancellationToken cancellationToken) => Task.FromResult("CREATE ...");
 
         public Task<IReadOnlyList<SourceColumn>> DescribeResultAsync(string database, SqlBatch batch, CancellationToken cancellationToken) => throw new NotSupportedException();
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;

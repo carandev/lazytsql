@@ -1,12 +1,46 @@
+using LazyTsql.Core;
 using LazyTsql.Core.Editing;
 using LazyTsql.Core.Execution;
 using LazyTsql.Core.Schema;
+using LazyTsql.Postgres;
+using LazyTsql.SqlServer;
 using LazyTsql.Tui;
 
 namespace LazyTsql.Tests;
 
 public class TuiTests
 {
+    [Fact]
+    public void Every_provider_has_its_connector()
+    {
+        Assert.IsType<PostgresConnector>(DatabaseProviders.Connector(DatabaseProvider.Postgres));
+        Assert.IsType<SqlServerConnector>(DatabaseProviders.Connector(DatabaseProvider.SqlServer));
+    }
+
+    [Fact]
+    public void A_cell_value_parses_in_the_dialect_of_the_connection()
+    {
+        Assert.True(CellEditDialog.Parse("true", "boolean", SqlDialect.Postgres, out var boolean, out var error), error);
+        Assert.Equal(true, boolean);
+        Assert.True(CellEditDialog.Parse("1", "bit", SqlDialect.SqlServer, out var bit, out _));
+        Assert.Equal(true, bit);
+        // A Postgres-only type is read with the connection's map; SQL Server's has no boolean at all.
+        Assert.Throws<NotSupportedException>(() => CellEditDialog.Parse("true", "boolean", SqlDialect.SqlServer, out _, out _));
+    }
+
+    [Fact]
+    public void Suggestion_word_characters_follow_the_dialect()
+    {
+        using var editor = new SqlEditor();
+        var server = new SqlSuggestionGenerator(editor, () => null, () => SqlDialect.SqlServer);
+        var postgres = new SqlSuggestionGenerator(editor, () => null, () => SqlDialect.Postgres);
+
+        Assert.True(server.IsWordChar("["));
+        Assert.False(server.IsWordChar("\""));
+        Assert.True(postgres.IsWordChar("\""));
+        Assert.False(postgres.IsWordChar("["));
+        Assert.True(postgres.IsWordChar("_"));
+    }
     [Fact]
     public void Table_source_formats_cells_on_demand_as_single_lines()
     {

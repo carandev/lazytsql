@@ -1,3 +1,4 @@
+using LazyTsql.Core;
 using LazyTsql.Core.Editing;
 using LazyTsql.Output;
 using Terminal.Gui.App;
@@ -14,8 +15,15 @@ public static class CellEditDialog
     /// <summary>The text a value is edited as: what the grid shows, but empty for NULL.</summary>
     public static string Text(object? value) => value is null ? string.Empty : ValueFormatter.Format(value);
 
-    /// <summary>Returns false when cancelled; otherwise <paramref name="value"/> is the new value, null for NULL.</summary>
-    public static bool Show(IApplication app, string column, string typeName, object? current, out object? value)
+    /// <summary>Reads a typed value the way <paramref name="dialect"/> writes it; the dialog shows the error.</summary>
+    internal static bool Parse(string text, string typeName, SqlDialect dialect, out object? value, out string? error) =>
+        SqlValue.TryParse(text, typeName, dialect, out value, out error);
+
+    /// <summary>
+    /// Returns false when cancelled; otherwise <paramref name="value"/> is the new value, null for NULL. The typed text
+    /// is checked against the column's type as <paramref name="dialect"/> spells it.
+    /// </summary>
+    public static bool Show(IApplication app, string column, string typeName, SqlDialect dialect, object? current, out object? value)
     {
         var accepted = false;
         object? result = null;
@@ -32,7 +40,7 @@ public static class CellEditDialog
 
         void Accept()
         {
-            if (SqlValue.TryParse(field.Text, typeName, out var parsed, out var error)) Close(parsed);
+            if (Parse(field.Text, typeName, dialect, out var parsed, out var error)) Close(parsed);
             else status.Text = $"✗ {error}";
         }
 

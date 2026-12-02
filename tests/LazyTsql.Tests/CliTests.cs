@@ -149,6 +149,51 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public void Provider_resolution_follows_the_uri_then_the_profile_then_the_option()
+    {
+        Store.Upsert(new ConnectionProfile("pg", "Host=dbhost;Database=shop;", Provider: DatabaseProvider.Postgres));
+        Store.Upsert(new ConnectionProfile("mssql", "Server=db;"));
+        Func<string, string?> env = _ => null;
+
+        Assert.Equal(DatabaseProvider.Postgres, ConnectionResolver.ResolveProvider("postgres://app@dbhost/shop", Store, env));
+        Assert.Equal(DatabaseProvider.Postgres, ConnectionResolver.ResolveProvider("PostgreSql://app@dbhost/shop", Store, env));
+        Assert.Equal(DatabaseProvider.Postgres, ConnectionResolver.ResolveProvider("PG", Store, env));
+        Assert.Equal(DatabaseProvider.SqlServer, ConnectionResolver.ResolveProvider("mssql", Store, env));
+        // A saved profile decides, even against --provider.
+        Assert.Equal(DatabaseProvider.SqlServer, ConnectionResolver.ResolveProvider("mssql", Store, env, DatabaseProvider.Postgres));
+        // A raw keyword string has no provider of its own: only --provider names it.
+        Assert.Equal(DatabaseProvider.SqlServer, ConnectionResolver.ResolveProvider("Host=dbhost;Database=shop;", Store, env));
+        Assert.Equal(DatabaseProvider.Postgres, ConnectionResolver.ResolveProvider("Host=dbhost;Database=shop;", Store, env, DatabaseProvider.Postgres));
+    }
+
+    [Fact]
+    public void Provider_resolution_falls_back_to_the_environment_connection()
+    {
+        Func<string, string?> env = name => name == ConnectionResolver.EnvironmentVariable ? "postgres://app@dbhost/shop" : null;
+
+        Assert.Equal(DatabaseProvider.Postgres, ConnectionResolver.ResolveProvider(null, Store, env));
+        Assert.Equal(DatabaseProvider.SqlServer, ConnectionResolver.ResolveProvider(null, Store, _ => null));
+        Assert.Equal(DatabaseProvider.Postgres, ConnectionResolver.ResolveProvider(null, Store, _ => null, DatabaseProvider.Postgres));
+    }
+
+    [Fact]
+    public void A_postgres_uri_becomes_the_keyword_string_the_driver_reads()
+    {
+        var normalized = ConnectionResolver.ForOpen("postgres://app:s3cret!@dbhost:5433/shop?sslmode=require", DatabaseProvider.Postgres);
+
+        var builder = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = normalized };
+        Assert.Equal("dbhost", builder["Host"]);
+        Assert.Equal("5433", builder["Port"]);
+        Assert.Equal("shop", builder["Database"]);
+        Assert.Equal("app", builder["Username"]);
+        Assert.Equal("s3cret!", builder["Password"]);
+        Assert.Equal("require", builder["SSL Mode"]);
+        // Anything else is handed over unchanged.
+        Assert.Equal("Server=db1;", ConnectionResolver.ForOpen("Server=db1;", DatabaseProvider.SqlServer));
+        Assert.Equal("Host=dbhost;", ConnectionResolver.ForOpen("Host=dbhost;", DatabaseProvider.Postgres));
+    }
+
+    [Fact]
     public void Json_output_keeps_types_and_maps_message_lines_to_the_script()
     {
         var resultSet = new ResultSet(

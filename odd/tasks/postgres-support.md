@@ -21,7 +21,7 @@ Branch: `20261115-postgres-support` (from `main`). Delivery: one PR of work-unit
 | --- | --- | --- | --- | --- |
 | T1 | S4 | writer | done | b3e51a1 | provider enum, dialect contract, profile/store/resolver/cliargs, `SchemaModels` |
 | T2 | S6 | writer | done | 6b55f1c | dialect-aware batches, tokenizer, lexer, completion, scanner, `ResultEdits` |
-| T3 | S5 | writer | pending | `LazyTsql.Postgres` connector/session/fields/type formatter |
+| T3 | S5 | writer | done | 98cce17 | `LazyTsql.Postgres` connector/session/fields/type formatter |
 | T4 | S4, S7 | writer | pending | `Program`, `MainView`, `HeadlessCommands`, `ConnectionDialog` wiring |
 | T5 | S5, S8, S9 | writer | pending | Postgres tests, bacpac block, NativeAOT publish, full suite green |
 
@@ -35,3 +35,4 @@ Route evidence: T2 and T3 depend on the dialect/provider contract from T1; they 
 - L4 (2026-11-15) — Plan approved with five units (T1–T5). Assumption recorded as S8: `.bacpac` remains SQL Server-only; Postgres export/import out of scope. No Engram save tool is injected in this session, so the Engram mirror is pending and the file `odd/tasks/postgres-support.md` is the source of truth.
 - L5 (2026-11-15) — T1 done (commit b3e51a1): `DatabaseProvider` + `SqlDialect` contract, `ConnectionProfile.Provider` (default SqlServer), `DbObject.QualifiedNameFor(dialect)`, `ConnectionResolver` `postgres://` URIs + `Host`/`Port`/`Database`, `CliArguments --provider`. Full `dotnet test`: 475 passed, 0 failed, 23 skipped (pre-existing Docker-dependent SqlServer tests).
 - L6 (2026-11-15) — T2 done (commit 6b55f1c): dialect-aware `BatchSplitter`, `SqlTokenizer`, `SqlLexer`, `SqlCompletion`, `DestructiveStatementScanner`, `ResultEdits`, `SqlValue`; SQL Server unchanged as default; Postgres additive (no `GO`, `"..."` identifiers, `$$...$$`/`$tag$...$tag$`, keyword/type sets, `public` default, `BEGIN`/`DO`/`COMMIT` edit scripts with `GET DIAGNOSTICS` row guard). Full `dotnet test`: 525 passed, 0 failed, 23 skipped. Slice boundary: T1+T2 = 1475 authored lines across 2 commits; delivery shape chosen at publish time.
+- L7 (2026-11-15) — T3 done (commit 98cce17): `LazyTsql.Postgres` on Npgsql 9.0.5, `PostgresConnector`/`PostgresSession`/`PostgresConnectionFields`/`PostgresTypeFormatter`; added to slnx with gated test project. Full `dotnet test`: 560 passed, 0 failed, 38 skipped (15 gated Postgres integration + 23 Docker SqlServer). Gap: the 15 Postgres integration tests never ran against a live server; catalog queries and `DescribeResultAsync` remain unverified until `LAZYTSQL_TEST_POSTGRES_CONNECTION` is provided.

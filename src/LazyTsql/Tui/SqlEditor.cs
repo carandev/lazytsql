@@ -1,3 +1,4 @@
+using LazyTsql.Core;
 using LazyTsql.Core.Completion;
 using LazyTsql.Core.Syntax;
 using Terminal.Gui.Drawing;
@@ -26,9 +27,10 @@ public sealed partial class SqlEditor : TextView
     private SqlTokenKind[][]? _kinds;
     private Func<(SchemaCatalog Catalog, string Database)?>? _source;
     private IReadOnlyList<Diagnostic> _diagnostics = [];
+    private SqlDialect _dialect = SqlDialect.SqlServer;
 
     // What the marks were last asked for; a catalog load bumps the generation so they are asked for again.
-    private (string[] Lines, (int Row, int Column)? Cursor, string Database, int Generation)? _diagnosedFor;
+    private (string[] Lines, (int Row, int Column)? Cursor, string Database, SqlDialect Dialect, int Generation)? _diagnosedFor;
     private int _catalogGeneration;
 
     // The shape TextView starts with, kept so vim mode can hand it back once it turns off or leaves insert.
@@ -46,6 +48,24 @@ public sealed partial class SqlEditor : TextView
 
     /// <summary>How long the editor must be still before unknown names are looked for.</summary>
     internal TimeSpan DiagnosticsDelay { get; set; } = TimeSpan.FromMilliseconds(150);
+
+    /// <summary>
+    /// How the script is written: its keyword and type words are highlighted, names are quoted and separated, and the
+    /// unknown-name marks read it with this provider's strings. A different one drops what was read from the old one.
+    /// </summary>
+    public SqlDialect Dialect
+    {
+        get => _dialect;
+        set
+        {
+            if (ReferenceEquals(_dialect, value)) return;
+            _dialect = value;
+            _kinds = null;
+            _diagnosedFor = null;
+            (Autocomplete.SuggestionGenerator as SqlSuggestionGenerator)?.Forget();
+            SetNeedsDraw();
+        }
+    }
 
     /// <summary>Runs a background result on the UI thread; tests replace it.</summary>
     internal Action<Action> PostToUi { get; set; }
@@ -78,7 +98,7 @@ public sealed partial class SqlEditor : TextView
     public void EnableCompletion(Func<(SchemaCatalog Catalog, string Database)?> source)
     {
         _source = source;
-        Autocomplete.SuggestionGenerator = new SqlSuggestionGenerator(this, source);
+        Autocomplete.SuggestionGenerator = new SqlSuggestionGenerator(this, source, () => Dialect);
         Autocomplete.SelectionKey = Key.Tab;
         Autocomplete.CloseKey = Key.Esc;
         Autocomplete.Reopen = Key.Space.WithCtrl;
@@ -229,7 +249,7 @@ public sealed partial class SqlEditor : TextView
 
     protected override void OnDrawNormalColor(List<Cell> line, int idxCol, int idxRow)
     {
-        _kinds ??= SqlTokenizer.Classify(ScriptLines);
+        _kinds ??= SqlTokenizer.Classify(ScriptLines, Dialect);
         var kinds = idxRow < _kinds.Length ? _kinds[idxRow] : [];
         if (IsUnknownName(idxRow, idxCol)) SetAttribute(Theme.UnknownName);
         else if (idxCol < kinds.Length && Theme.Syntax(kinds[idxCol]) is { } attribute) SetAttribute(attribute);
@@ -262,13 +282,13 @@ public sealed partial class SqlEditor : TextView
         var lines = ReadLines();
         (int Row, int Column)? cursor = HasFocus ? (CurrentRow, CurrentColumn) : null;
         if (_diagnosedFor is { } last && ReferenceEquals(last.Lines, lines) && last.Cursor == cursor && last.Database == database
-            && last.Generation == _catalogGeneration)
+            && ReferenceEquals(last.Dialect, Dialect) && last.Generation == _catalogGeneration)
         {
             return;
         }
 
-        _diagnosedFor = (lines, cursor, database, _catalogGeneration);
-        _worker.Schedule(lines, catalog, database, cursor, DiagnosticsDelay, diagnostics =>
+        _diagnosedFor = (lines, cursor, database, Dialect, _catalogGeneration);
+        _worker.Schedule(lines, catalog, database, cursor, Dialect, DiagnosticsDelay, diagnostics =>
         {
             _diagnostics = diagnostics;
             SetNeedsDraw();
