@@ -1,9 +1,9 @@
 ---
 title: lazytsql
-description: Un cliente de terminal al estilo lazygit para SQL Server. Explora el esquema, escribe T-SQL con autocompletado desde tu base de datos, ejecútalo y exporta los resultados, todo desde el teclado.
+description: Un cliente de terminal al estilo lazygit para SQL Server y PostgreSQL. Explora el esquema, escribe SQL con autocompletado desde tu base de datos, ejecútalo y exporta los resultados, todo desde el teclado.
 template: splash
 hero:
-  tagline: Un cliente de terminal al estilo lazygit para SQL Server. Explora el esquema, escribe T-SQL con autocompletado desde tu propia base de datos, ejecútalo y exporta los resultados, todo desde el teclado. Un solo binario nativo, sin runtime.
+  tagline: Un cliente de terminal al estilo lazygit para SQL Server y PostgreSQL. Explora el esquema, escribe SQL con autocompletado desde tu propia base de datos, ejecútalo y exporta los resultados, todo desde el teclado. Un solo binario nativo, sin runtime.
   actions:
     - text: Instalar
       link: /lazytsql/es/getting-started/installation/
@@ -26,8 +26,8 @@ import Screen from '../../../components/Screen.astro';
 
 <CardGrid>
   <Card title="Autocompletado desde tu base de datos" icon="pencil">
-    Tablas, vistas, columnas, procedimientos y sinónimos salen del servidor al que estás conectado. Después de
-    `JOIN` sugiere las tablas relacionadas con la condición de la clave foránea ya escrita.
+    Tablas, vistas, columnas, procedimientos y, en SQL Server, sinónimos salen del servidor al que estás conectado.
+    Después de `JOIN` sugiere las tablas relacionadas con la condición de la clave foránea ya escrita.
   </Card>
   <Card title="Primero el teclado" icon="seti:shell">
     Seis paneles numerados como en lazygit, movimientos de vim y una barra inferior que siempre muestra las teclas
@@ -46,8 +46,8 @@ import Screen from '../../../components/Screen.astro';
     límite. Exportar a CSV escribe cada fila en disco en vez de guardarla en memoria.
   </Card>
   <Card title="Respaldos e historial" icon="document">
-    Exporta e importa bases de datos completas como `.bacpac`, explora una carpeta de scripts y guarda un registro
-    diario privado de cada script que ejecutaste.
+    Exporta e importa bases de datos completas de SQL Server como `.bacpac`, explora una carpeta de scripts y guarda
+    un registro diario privado de cada script que ejecutaste.
   </Card>
 </CardGrid>
 
@@ -76,6 +76,7 @@ Después conéctate:
 
 ```bash
 lazytsql -c 'Server=localhost,1433;Database=app;User Id=sa;Password=${DB_PASSWORD};TrustServerCertificate=true'
+lazytsql -c 'postgres://app:${DB_PASSWORD}@localhost:5432/app'      # PostgreSQL, sin ninguna opción extra
 ```
 
 Todas las opciones están en la [guía de instalación](/lazytsql/es/getting-started/installation/).

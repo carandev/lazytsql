@@ -9,8 +9,8 @@ El motor de autocompletado está en `LazyTsql.Core/Completion` y es puro: recibe
 ## Tokens
 
 `SqlLexer` convierte el texto en tokens: palabras (sin corchetes ni comillas y con un indicador `Bracketed`), puntos, comas,
-paréntesis de apertura, separadores de sentencias (`;` o una línea `GO`) y todo lo demás. Sabe cuándo el cursor está dentro de una
-cadena o de un comentario, donde no se sugiere nada.
+paréntesis de apertura, separadores de sentencias (`;` o, en SQL Server, una línea `GO`) y todo lo demás. Sabe cuándo
+el cursor está dentro de una cadena o de un comentario, donde no se sugiere nada.
 
 El resaltado de sintaxis usa un clasificador aparte, a nivel de carácter (`SqlTokenizer`: palabra clave, cadena, comentario, número,
 variable), que sigue los comentarios y las cadenas de varias líneas.
@@ -19,7 +19,8 @@ variable), que sigue los comentarios y las cadenas de varias líneas.
 
 `SqlCompletion.Suggest` mira la palabra que se está escribiendo y lo que hay alrededor:
 
-1. **Un calificador**: una cadena de puntos pegada a la palabra (`c.`, `sales.`, `archive.dbo.`).
+1. **Un calificador**: una cadena de puntos pegada a la palabra (`c.`, `sales.`, `archive.dbo.`, este último el nombre
+de tres partes de SQL Server).
 2. **La palabra anterior**: `FROM`, `JOIN`, `UPDATE`, `INTO`, `APPLY`, `TABLE`, `EXEC`, `ON`…
 3. **Las tablas de la sentencia**: `References` recopila cada tabla que aparece después de esas palabras clave en la sentencia actual,
    con su alias (`AS` opcional), y continúa una lista `FROM a, b` después de las comas. Una sentencia termina en `;` o en `GO`.
@@ -35,6 +36,9 @@ A partir de eso:
 | En cualquier otro lugar | Columnas de las tablas de la sentencia, sus alias y palabras clave |
 | Después de `JOIN` / `ON` | Joins y condiciones a partir de claves foráneas, incluso antes de que escribas una letra |
 
+Una conexión de PostgreSQL llega solo a la base de datos actual, así que allí `archive.dbo.` no tiene equivalente:
+`sales.` es lo más profundo que llega un nombre.
+
 ## Orden
 
 Los candidatos coinciden por prefijo, sin distinguir mayúsculas de minúsculas, y cada texto aparece una sola vez. Una palabra clave escrita completa se descarta (no
@@ -43,7 +47,8 @@ Luego se ordenan por tipo (join, columna, alias, tabla, vista, función, sinóni
 palabra clave) y por nombre, hasta 200.
 
 Los nombres insertados se escriben a la medida: un objeto de `dbo` va sin su esquema, salvo que otro esquema tenga un objeto con
-el mismo nombre, y un nombre se pone entre corchetes solo cuando no es un identificador regular o es una palabra reservada.
+el mismo nombre (en PostgreSQL el que se omite es `public`, y sus nombres van entre comillas dobles, `"..."`), y un nombre se
+pone entre corchetes solo cuando no es un identificador regular o es una palabra reservada.
 
 ## Joins a partir de claves foráneas
 
@@ -56,7 +61,8 @@ si ya está en uso) y la condición con todas las columnas: `shipments s ON s.or
 
 Los sinónimos se leen junto con el objeto al que apuntan (`PARSENAME` de `sys.synonyms.base_object_name`). `Resolve` sigue
 el destino una vez, en la misma base de datos o en otra, así que las columnas, las claves foráneas y las comprobaciones de columnas desconocidas de un sinónimo
-son las de su tabla. Un sinónimo en un servidor vinculado no tiene un destino legible y solo se autocompleta por nombre.
+son las de su tabla. Un sinónimo en un servidor vinculado no tiene un destino legible y solo se autocompleta por nombre. PostgreSQL
+no tiene sinónimos, así que allí `GetSynonymsAsync` devuelve una lista vacía y no se resuelve nada.
 
 ## Catálogo de esquema diferido
 

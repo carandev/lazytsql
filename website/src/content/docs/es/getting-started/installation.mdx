@@ -9,7 +9,7 @@ import { Tabs, TabItem, Aside } from '@astrojs/starlight/components';
 
 | Qué | Se necesita para | Notas |
 | --- | --- | --- |
-| Un SQL Server al que puedas conectarte | Todo | SQL Server 2016 o posterior, o Azure SQL. Probado con SQL Server 2022. |
+| Un SQL Server o PostgreSQL al que puedas conectarte | Todo | SQL Server 2016 o posterior o Azure SQL (probado con SQL Server 2022), o PostgreSQL. |
 | ICU (`libicu`) y OpenSSL | Solo Linux | Vienen en prácticamente todas las distribuciones. Windows y macOS no necesitan nada. |
 | [SDK de .NET 10](https://dotnet.microsoft.com/download/dotnet/10.0) | Instalar con `dotnet tool`, o compilar | No hace falta para ejecutar el binario nativo. |
 | [sqlpackage](https://learn.microsoft.com/sql/tools/sqlpackage/sqlpackage) | Solo exportar e importar `.bacpac` | `dotnet tool install -g microsoft.sqlpackage` |

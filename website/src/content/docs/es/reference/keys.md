@@ -44,10 +44,10 @@ la aplicación muestra con `?` (o `F1`).
 | | `Enter` / `Esc` | Quedarse en la coincidencia / volver a donde estabas |
 | | `Backspace` | Borrar un carácter (con la búsqueda vacía, cancela) |
 | Esquema `[3]` | `Enter`, `l` / `h` | Expandir / contraer |
-| | `s` | `SELECT TOP (100)` de la tabla o vista seleccionada |
+| | `s` | `SELECT TOP (100)` de la tabla o vista seleccionada en SQL Server, `SELECT ... LIMIT 100` en PostgreSQL |
 | | `e` | Abrir la definición del procedimiento o función seleccionado |
 | | `r` | Recargar el esquema y los nombres del autocompletado |
-| | `x` / `i` | Exportar la base de datos seleccionada a `.bacpac` / importar un `.bacpac` |
+| | `x` / `i` | Exportar la base de datos seleccionada a `.bacpac` / importar un `.bacpac` (solo conexiones de SQL Server) |
 | Consulta `[4]` | `F5` | Ejecutar la selección o todo |
 | | `Ctrl+K` | Cancelar |
 | | `Ctrl+S` | Guardar |

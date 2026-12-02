@@ -11,7 +11,13 @@ description: Cómo guarda lazytsql las conexiones, los scripts, el registro de a
 [
   {
     "name": "dev",
-    "connectionString": "Server=localhost,1433;Database=app;User Id=sa;Password=${DEV_DB_PASSWORD}"
+    "connectionString": "Server=localhost,1433;Database=app;User Id=sa;Password=${DEV_DB_PASSWORD}",
+    "provider": 0
+  },
+  {
+    "name": "pg",
+    "connectionString": "Host=localhost;Port=5432;Database=app;Username=app;Password=${PG_PASSWORD}",
+    "provider": 1
   }
 ]
 ```
@@ -19,6 +25,8 @@ description: Cómo guarda lazytsql las conexiones, los scripts, el registro de a
 - Se escribe de forma atómica: se crea un archivo `.tmp` con permisos solo para el propietario (0600), se escribe y luego se mueve sobre el
   original, de modo que una caída nunca deja un archivo escrito a medias.
 - Los perfiles se mantienen ordenados por nombre; los nombres son únicos, sin distinguir mayúsculas de minúsculas.
+- `provider` es el motor del perfil: `0` es SQL Server y `1` es PostgreSQL (el enum `DatabaseProvider`, guardado como
+  número). Un archivo escrito antes de que existiera este campo, y cualquier perfil sin él, se carga como SQL Server.
 - Se serializa con un contexto de `System.Text.Json` generado en código fuente, algo que Native AOT necesita.
 - `${VAR}` se expande al conectar, nunca al guardar.
 

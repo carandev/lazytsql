@@ -11,7 +11,13 @@ description: How lazytsql stores connections, scripts, the activity log and the 
 [
   {
     "name": "dev",
-    "connectionString": "Server=localhost,1433;Database=app;User Id=sa;Password=${DEV_DB_PASSWORD}"
+    "connectionString": "Server=localhost,1433;Database=app;User Id=sa;Password=${DEV_DB_PASSWORD}",
+    "provider": 0
+  },
+  {
+    "name": "pg",
+    "connectionString": "Host=localhost;Port=5432;Database=app;Username=app;Password=${PG_PASSWORD}",
+    "provider": 1
   }
 ]
 ```
@@ -19,6 +25,8 @@ description: How lazytsql stores connections, scripts, the activity log and the 
 - Written atomically: a `.tmp` file is created with owner-only permissions (0600), written, then moved over the
   original, so a crash never leaves a half-written file.
 - Profiles are kept sorted by name; names are unique, case-insensitively.
+- `provider` is the engine of the profile: `0` is SQL Server and `1` is PostgreSQL (the `DatabaseProvider` enum, stored
+  as a number). A file written before this field existed, and any profile without it, loads as SQL Server.
 - Serialized with a `System.Text.Json` source-generated context, which Native AOT needs.
 - `${VAR}` is expanded when connecting, never when saving.
 

@@ -97,7 +97,7 @@ public class TuiTests
     {
         var schema = KeyHelp.Footer(KeyContext.Schema);
         Assert.StartsWith("Enter expand", schema, StringComparison.Ordinal);
-        Assert.Contains("s SELECT TOP 100", schema, StringComparison.Ordinal);
+        Assert.Contains("s SELECT first 100 rows", schema, StringComparison.Ordinal);
         Assert.EndsWith("? help · q quit", schema, StringComparison.Ordinal);
 
         // In the editor letters and digits are text, so its footer points to keys that still work.
@@ -220,8 +220,8 @@ public class TuiTests
     {
         var footer = KeyHelp.Footer(KeyContext.Schema);
 
-        Assert.Contains("x export bacpac", footer, StringComparison.Ordinal);
-        Assert.Contains("i import bacpac", footer, StringComparison.Ordinal);
+        Assert.Contains("x export .bacpac (MSSQL)", footer, StringComparison.Ordinal);
+        Assert.Contains("i import .bacpac (MSSQL)", footer, StringComparison.Ordinal);
     }
 
     [Theory]

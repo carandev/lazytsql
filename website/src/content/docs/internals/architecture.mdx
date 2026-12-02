@@ -1,12 +1,13 @@
 ---
 title: Architecture
-description: The three projects, the ports between them, and how a key press becomes a query on the server.
+description: The four projects, the ports between them, and how a key press becomes a query on the server.
 ---
 
 import Architecture from '../../../components/diagrams/Architecture.astro';
 
 lazytsql is a .NET 10 application compiled with Native AOT. It follows a ports-and-adapters (hexagonal) layout:
-the domain knows nothing about SQL Server or the terminal, and the outer layers plug into it through interfaces.
+the domain knows nothing about SQL Server, PostgreSQL or the terminal, and the outer layers plug into it through
+interfaces.
 
 <Architecture lang="en" />
 
@@ -16,10 +17,12 @@ the domain knows nothing about SQL Server or the terminal, and the outer layers 
 | --- | --- | --- |
 | `LazyTsql.Core` | nothing | The ports, batch splitting, script execution, schema models, the completion engine and syntax classification. Pure logic, fully unit-tested. |
 | `LazyTsql.SqlServer` | Core, Microsoft.Data.SqlClient | The adapters that talk to SQL Server and to sqlpackage. |
-| `LazyTsql` | Core, SqlServer, Terminal.Gui | The executable: argument parsing, headless commands, text/JSON/CSV writers, the TUI and local files. |
+| `LazyTsql.Postgres` | Core, Npgsql | The adapters that talk to PostgreSQL. |
+| `LazyTsql` | Core, SqlServer, Postgres, Terminal.Gui | The executable: argument parsing, headless commands, text/JSON/CSV writers, the TUI and local files. |
 
-Each has a test project: `LazyTsql.Core.Tests` (pure logic), `LazyTsql.Tests` (CLI, output, TUI logic, files) and
-`LazyTsql.SqlServer.Tests` (integration tests against a real SQL Server, skipped without one).
+Each has a test project: `LazyTsql.Core.Tests` (pure logic), `LazyTsql.Tests` (CLI, output, TUI logic, files),
+`LazyTsql.SqlServer.Tests` (integration tests against a real SQL Server) and `LazyTsql.Postgres.Tests` (integration
+tests against a real PostgreSQL); both integration projects skip their tests when no server is configured.
 
 ## Ports
 
@@ -27,13 +30,15 @@ Defined in `LazyTsql.Core`:
 
 | Port | Purpose | Adapter |
 | --- | --- | --- |
-| `IDatabaseConnector` | Opens a session from a connection string | `SqlServerConnector` |
-| `IDatabaseSession` | One open connection: run a batch, stream a result set, change database, read databases, objects, columns, foreign keys, synonyms and definitions | `SqlServerSession` |
+| `IDatabaseConnector` | Opens a session from a connection string | `SqlServerConnector`, `PostgresConnector` |
+| `IDatabaseSession` | One open connection: run a batch, stream a result set, change database, read databases, objects, columns, foreign keys, synonyms and definitions | `SqlServerSession`, `PostgresSession` |
 | `IBacpacTool` | Export and import `.bacpac` files | `SqlPackageTool` |
 | `IRowSink` | Receives streamed rows (`Begin` with the columns, then `Row`) | `CsvRowWriter` |
 
 There is no dependency injection container: `Program.cs` creates the adapters and passes them to the CLI or the TUI.
-That keeps startup instant and the AOT binary small, and tests build the same objects with fakes.
+That keeps startup instant and the AOT binary small, and tests build the same objects with fakes. Which adapter a
+connection gets depends on its provider (`SqlServer` or `Postgres`): `DatabaseProviders.Connector` maps the provider
+to its connector, and the same provider picks the dialect Core writes with.
 
 ## From key press to rows
 
@@ -42,8 +47,9 @@ That keeps startup instant and the AOT binary small, and tests build the same ob
    single connection and runs one operation at a time.
 3. `ScriptRunner` splits the text into batches with `BatchSplitter` and runs each through
    `IDatabaseSession.ExecuteAsync`.
-4. `SqlServerSession` executes the batch with SqlClient, reads each result set up to the row limit, and collects
-   `PRINT` output and errors with their line numbers.
+4. The provider's session runs the batch with its own driver (`SqlServerSession` with SqlClient, `PostgresSession`
+   with Npgsql), reads each result set up to the row limit, and collects server messages and errors with their line
+   numbers.
 5. Each `BatchResult` returns to the UI thread through `App.Invoke`, where the messages are logged and the result
    sets shown in a `TableView`.
 
@@ -55,7 +61,8 @@ instead. Details in [how scripts run](/lazytsql/internals/execution/).
 | Choice | Why |
 | --- | --- |
 | .NET 10 + Native AOT | A single self-contained binary of about 21 MB that starts instantly and needs no runtime on the server. |
-| Microsoft.Data.SqlClient | The official driver: TDS, encryption, `PRINT` and error details with line numbers, cancellation. |
+| Microsoft.Data.SqlClient | The official SQL Server driver: TDS, encryption, `PRINT` and error details with line numbers, cancellation. |
+| Npgsql | The official PostgreSQL driver: the wire protocol, TLS modes, `NOTICE` and error details with line numbers, cancellation. |
 | Terminal.Gui 2 | A mature .NET TUI toolkit with tree, table and text views, dialogs and a layout engine. |
 | sqlpackage (external) | Microsoft's own tool is the only reliable `.bacpac` implementation; lazytsql drives it instead of reimplementing it. |
 | No reflection-based JSON | `System.Text.Json` source generation and `Utf8JsonWriter`, which AOT supports without trimming warnings. |

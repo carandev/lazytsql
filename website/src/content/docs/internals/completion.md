@@ -9,8 +9,8 @@ The completion engine lives in `LazyTsql.Core/Completion` and is pure: it receiv
 ## Tokens
 
 `SqlLexer` turns the text into tokens: words (with brackets and quotes removed and a `Bracketed` flag), dots, commas,
-open parentheses, statement separators (`;` or a `GO` line) and everything else. It knows when the cursor is inside a
-string or a comment, where nothing is suggested.
+open parentheses, statement separators (`;` or, in SQL Server, a `GO` line) and everything else. It knows when the
+cursor is inside a string or a comment, where nothing is suggested.
 
 Syntax highlighting uses a separate, character-level classifier (`SqlTokenizer`: keyword, string, comment, number,
 variable) that tracks multi-line comments and strings.
@@ -19,7 +19,8 @@ variable) that tracks multi-line comments and strings.
 
 `SqlCompletion.Suggest` looks at the word being typed and what is around it:
 
-1. **A qualifier**: a dot chain touching the word (`c.`, `sales.`, `archive.dbo.`).
+1. **A qualifier**: a dot chain touching the word (`c.`, `sales.`, `archive.dbo.`, the last one SQL Server's
+   three-part name).
 2. **The previous word**: `FROM`, `JOIN`, `UPDATE`, `INTO`, `APPLY`, `TABLE`, `EXEC`, `ON`…
 3. **The statement's tables**: `References` collects every table after those keywords in the current statement,
    with its alias (`AS` optional), continuing a `FROM a, b` list after commas. A statement ends at `;` or `GO`.
@@ -35,6 +36,9 @@ From that:
 | Anywhere else | Columns of the statement's tables, their aliases, and keywords |
 | After `JOIN` / `ON` | Joins and conditions from foreign keys, even before you type a letter |
 
+A PostgreSQL connection reaches only the current database, so `archive.dbo.` has no equivalent there: `sales.` is as
+deep as a name goes.
+
 ## Ranking
 
 Candidates match by prefix, case-insensitively, and each text appears once. A keyword typed in full is dropped (no
@@ -43,7 +47,8 @@ it. Then they sort by kind (join, column, alias, table, view, function, synonym,
 keyword) and by name, up to 200.
 
 Inserted names are written to fit: a `dbo` object goes without its schema unless another schema has an object with
-the same name, and a name is bracketed only when it is not a regular identifier or is a reserved word.
+the same name (`public` in PostgreSQL, whose names are quoted with `"..."`), and a name is quoted only when it is not
+a regular identifier or is a reserved word.
 
 ## Joins from foreign keys
 
@@ -56,7 +61,8 @@ when taken) and the condition with every column: `shipments s ON s.order_id = l.
 
 Synonyms are read with the object they point to (`PARSENAME` of `sys.synonyms.base_object_name`). `Resolve` follows
 the target once, into the same or another database, so a synonym's columns, foreign keys and unknown-column checks
-are its table's. A synonym on a linked server has no readable target and is only completed by name.
+are its table's. A synonym on a linked server has no readable target and is only completed by name. PostgreSQL has
+no synonyms, so `GetSynonymsAsync` returns an empty list there and nothing is resolved.
 
 ## Lazy schema catalog
 

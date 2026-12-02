@@ -5,8 +5,8 @@ description: Syntax highlighting, completion from the connected database, joins 
 
 import CompletionScreen from '../../../components/CompletionScreen.astro';
 
-The editor (panel `4`) highlights T-SQL, numbers its lines (so an error's line in the messages panel is easy to find) and
-completes names from the database you are connected to.
+The editor (panel `4`) highlights the SQL of the connected engine, numbers its lines (so an error's line in the
+messages panel is easy to find) and completes names from the database you are connected to.
 
 <CompletionScreen />
 
@@ -23,12 +23,13 @@ The list opens while you type or delete; `↑` and `↓` move through it, `Tab` 
 | `sales.` | The objects of that schema |
 | `c.` (an alias or a table) | Its columns, with their type |
 | `em` elsewhere | Columns of the statement's tables, their aliases and keywords |
-| `archive.` / `archive.dbo.` | Schemas / objects of another database |
+| `archive.` / `archive.dbo.` | Schemas / objects of another database (SQL Server; PostgreSQL has no cross-database names) |
 
 Details that make it fit in:
 
 - **`dbo` is left out** when it is not needed: `customers`, not `dbo.customers`, unless another schema has an object
-  with the same name.
+  with the same name. In PostgreSQL the schema left out is `public`, and names are quoted with `"..."` instead of
+  `[...]`.
 - **A name typed in full is still offered**, first, so you can confirm it with `Tab`.
 - **Keywords follow your case**: typing `sel` suggests `select`, typing `SEL` suggests `SELECT`.
 - **Names are bracketed only when needed**: `[order details]`, `[select]`.
@@ -48,13 +49,14 @@ JOIN |                     -- orders o ON o.customer_id = c.id
 - The alias is the initials of the table name (`order_lines` → `ol`), numbered when it is taken (`c2`).
 - A composite key joins every column: `ON s.order_id = l.order_id AND s.line = l.line`.
 - After `ON` with an empty prefix, it suggests only the condition for the table you just joined.
-- A table in another database is written with its database: `archive.dbo.customers`.
+- A table in another database is written with its database: `archive.dbo.customers`. PostgreSQL has no such name: a
+  connection reaches only the current database.
 
 ### Synonyms
 
 A synonym behaves like the table or view it points to, in this database or another one on the same server: `c.`
 completes that table's columns, `JOIN ` suggests its foreign keys, and its unknown columns are underlined. A synonym
-for an object on a linked server is completed by name only.
+for an object on a linked server is completed by name only. PostgreSQL has no synonyms, so none are suggested there.
 
 ### When names load
 
@@ -76,7 +78,7 @@ false alarms, these are never marked:
 ## Running
 
 `F5` (or `Ctrl+E`) runs the selection if there is one, otherwise the whole script. The script is split into batches
-at `GO` lines, as SSMS and sqlcmd do:
+at `GO` lines, as SSMS and sqlcmd do; PostgreSQL has no `GO`, so there the whole script is one batch:
 
 - `GO 5` runs the batch five times.
 - `GO` inside a string, a comment or a bracketed name does not split.
@@ -90,7 +92,8 @@ How this works inside is explained in [how scripts run](/lazytsql/internals/exec
 ## Generated SQL
 
 In the schema panel, `s` replaces the editor with `SELECT TOP (100) * FROM [db].[schema].[table];` and runs it, and
-`e` opens a procedure or function definition. Both ask first when the open file has unsaved changes, and both
+`e` opens a procedure or function definition. In PostgreSQL the generated query is
+`SELECT * FROM "schema"."table" LIMIT 100;`. Both ask first when the open file has unsaved changes, and both
 detach the editor from the file, which stays as it was saved.
 
 ## Files
