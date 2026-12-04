@@ -51,7 +51,12 @@ public class PostgresSessionTests
     private static async Task DropDatabaseAsync(IDatabaseSession session, string database)
     {
         await session.ChangeDatabaseAsync(HomeDatabase, CancellationToken.None);
-        await RunAsync(session, $"DROP DATABASE {Quote(database)}");
+        // Idle pooled connections to the scratch database would make a plain DROP fail; WITH (FORCE) also ends any active ones.
+        NpgsqlConnection.ClearAllPools();
+        var result = await RunAsync(session, $"DROP DATABASE {Quote(database)} WITH (FORCE)");
+        var errors = result.Messages.Where(m => m.IsError).Select(m => m.Text).ToList();
+        if (errors.Count > 0)
+            throw new InvalidOperationException($"Failed to drop scratch database '{database}': {string.Join("; ", errors)}");
     }
 
     [PostgresFact]
