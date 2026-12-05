@@ -47,7 +47,7 @@ ejecuta código. `LAZYTSQL_NO_UPDATE_CHECK=1` la desactiva.
 - Tres dependencias en tiempo de ejecución: Microsoft.Data.SqlClient, Terminal.Gui y, a través de SqlClient, los paquetes de
   criptografía de Microsoft. `dotnet list package --vulnerable` no informa ninguna vulnerabilidad.
 - Las versiones las compila GitHub Actions desde el repositorio público, en el runner propio de cada plataforma. El workflow se ejecuta
-  con permisos de solo lectura, excepto el trabajo final de publicación; la clave de API de NuGet es un secreto del repositorio.
+  con permisos de solo lectura, excepto el trabajo final de publicación, que obtiene una clave de NuGet de corta duración (1 hora) mediante trusted publishing con GitHub OIDC en lugar de usar una clave de API guardada como secreto.
 
 ## Limitaciones conocidas
 

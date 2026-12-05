@@ -427,7 +427,9 @@ Every push to `main` runs `.github/workflows/release.yml`:
 3. Version `0.1.<run number>` published as a GitHub release with `lazytsql-<platform>` archives, and as the
    `lazytsql` .NET tool on NuGet.org (one package per platform plus the one users install).
 
-Publishing to NuGet.org needs the repository secret `NUGET_API_KEY`.
+Publishing to NuGet.org uses NuGet trusted publishing (GitHub OIDC, with no long-lived API key): it requires a trusted
+publishing policy on nuget.org (owner `carandev`, repository `lazytsql`, workflow `release.yml`) and the repository
+secret `NUGET_USER` set to the nuget.org profile name.
 
 ## License
 
