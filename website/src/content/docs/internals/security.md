@@ -47,7 +47,8 @@ runs code. `LAZYTSQL_NO_UPDATE_CHECK=1` turns it off.
 - Three runtime dependencies: Microsoft.Data.SqlClient, Terminal.Gui and, through SqlClient, Microsoft's
   cryptography packages. `dotnet list package --vulnerable` reports none.
 - Releases are built by GitHub Actions from the public repository, on each platform's own runner. The workflow runs
-  with read-only permissions except the final publish job; the NuGet API key is a repository secret.
+  with read-only permissions except the final publish job, which obtains a short-lived (1 hour) NuGet key via GitHub
+  OIDC trusted publishing instead of using a stored API key secret.
 
 ## Known gaps
 

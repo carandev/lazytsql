@@ -1,6 +1,8 @@
 # Every push to main publishes version 0.1.<run number>: native AOT binaries on a GitHub release and the
-# `lazytsql` .NET tool on NuGet.org (needs the NUGET_API_KEY secret). Native AOT compiles only on the target OS,
-# so each platform builds on its own runner.
+# `lazytsql` .NET tool on NuGet.org (uses NuGet trusted publishing: needs the NUGET_USER secret with the nuget.org
+# profile name, plus a trusted publishing policy on nuget.org for owner `carandev`, repository `lazytsql`, workflow
+# file `release.yml`, no environment). Native AOT compiles only on the target OS, so each platform builds on its own
+# runner.
 name: Release
 
 on:
@@ -102,6 +104,7 @@ jobs:
     permissions:
       contents: write
       pull-requests: read
+      id-token: write
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-dotnet@v6
@@ -116,9 +119,14 @@ jobs:
           pattern: build-*
           merge-multiple: true
           path: dist
+      - name: NuGet login (OIDC → temp API key)
+        uses: NuGet/login@v1
+        id: login
+        with:
+          user: ${{ secrets.NUGET_USER }}
       - name: Push to NuGet.org
         env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
         run: |
           push() { dotnet nuget push "$1" --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json --skip-duplicate; }
           # The pointer package goes last: installing it needs every platform package to exist already.
