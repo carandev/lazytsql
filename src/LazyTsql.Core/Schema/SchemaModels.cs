@@ -12,7 +12,12 @@ public enum DbObjectKind
 /// <summary>A schema object; a synonym also carries the object it points to when that is in this server.</summary>
 public sealed record DbObject(string Schema, string Name, DbObjectKind Kind, SynonymTarget? Target = null)
 {
-    public string QualifiedName => $"[{Schema}].[{Name}]";
+    /// <summary>SQL Server's bracketed form; use <see cref="QualifiedNameFor"/> for another provider.</summary>
+    public string QualifiedName => QualifiedNameFor(SqlDialect.SqlServer);
+
+    /// <summary>Quotes both parts the way <paramref name="dialect"/> does: <c>[schema].[name]</c> or <c>"schema"."name"</c>.</summary>
+    public string QualifiedNameFor(SqlDialect dialect) =>
+        $"{dialect.QuoteIdentifier(Schema)}.{dialect.QuoteIdentifier(Name)}";
 }
 
 /// <summary>What a synonym points to: [database.][schema.]name, the database omitted when it is the synonym's own.</summary>

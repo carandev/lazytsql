@@ -35,12 +35,31 @@ BEGIN CATCH
 END CATCH;
 ```
 
+On PostgreSQL the script it generates is `BEGIN`, a `DO` block and `COMMIT`: the row count has to be read inside a
+procedural body, so every `UPDATE` is followed by a `GET DIAGNOSTICS affected = ROW_COUNT` guard that raises when it
+matched anything other than one row, and the exception rolls the transaction back:
+
+```sql
+BEGIN;
+DO $$
+DECLARE
+    affected bigint;
+BEGIN
+    UPDATE "public"."customers" SET "name" = 'Anna' WHERE "id" = 1;
+    GET DIAGNOSTICS affected = ROW_COUNT;
+    IF affected <> 1 THEN
+        RAISE EXCEPTION 'Row 1 no longer matches exactly one row of "public"."customers". Nothing was saved.';
+    END IF;
+END $$;
+COMMIT;
+```
+
 ### What can be edited
 
-The first time you edit, lazytsql asks SQL Server where each column comes from
-(`sp_describe_first_result_set` in browse mode), compiling the query without running it again. A cell can change
-when its column is read from a table and the result includes **every column of that table's primary or unique key**,
-so each change names exactly one row. A query on a view edits the view's base table.
+The first time you edit, lazytsql asks the server where each column comes from, compiling the query without running
+it again (`sp_describe_first_result_set` in browse mode on SQL Server, the `SchemaOnly`/`KeyInfo` column metadata of
+PostgreSQL). A cell can change when its column is read from a table and the result includes **every column of that
+table's primary or unique key**, so each change names exactly one row. A query on a view edits the view's base table.
 
 Read-only, with the reason in the messages panel:
 
@@ -58,8 +77,8 @@ Read-only, with the reason in the messages panel:
 - The script is one transaction. If a row was deleted or its key changed since the query ran, the `UPDATE` matches
   no row, the transaction rolls back and **nothing is saved**.
 - On any error, the changes stay pending, so you can fix them or undo them.
-- Saving is refused while a transaction you opened (`BEGIN TRANSACTION`) is open in the session: rolling back the
-  save would undo your work too. Commit or roll it back first.
+- On SQL Server, saving is refused while a transaction you opened (`BEGIN TRANSACTION`) is open in the session:
+  rolling back the save would undo your work too. Commit or roll it back first.
 - The script is written to the [activity log](/lazytsql/guides/activity-log/).
 - Running another query or quitting with unsaved edits asks first.
 

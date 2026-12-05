@@ -1,8 +1,19 @@
+using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
 namespace LazyTsql.Core.Connections;
 
-public sealed record ConnectionProfile(string Name, string ConnectionString, bool IsProduction = false);
+/// <summary>A named connection; an existing file without a <c>provider</c> field keeps meaning SQL Server.</summary>
+public sealed record ConnectionProfile(
+    string Name,
+    string ConnectionString,
+    bool IsProduction = false,
+    DatabaseProvider Provider = DatabaseProvider.SqlServer)
+{
+    /// <summary>The dialect <see cref="Provider"/> implies; computed, so it is never written to the store.</summary>
+    [JsonIgnore]
+    public SqlDialect Dialect => SqlDialect.For(Provider);
+}
 
 public static partial class ConnectionStringResolver
 {

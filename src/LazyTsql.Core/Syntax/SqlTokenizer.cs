@@ -11,32 +11,16 @@ public enum SqlTokenKind : byte
 }
 
 /// <summary>
-/// Lexical T-SQL classification for syntax highlighting. It does not parse; it only tracks the state that spans
-/// lines (nested block comments, strings, bracketed and quoted identifiers) so every character gets a kind.
+/// Lexical classification for syntax highlighting. It does not parse; it only tracks the state that spans lines
+/// (nested block comments, strings, bracketed and quoted identifiers, Postgres dollar-quoted bodies) so every
+/// character gets a kind. Without a dialect it classifies T-SQL.
 /// </summary>
 public static class SqlTokenizer
 {
-    private static readonly HashSet<string> Keywords = new(StringComparer.OrdinalIgnoreCase)
-    {
-        "ADD", "ALL", "ALTER", "AND", "ANY", "APPLY", "AS", "ASC", "BACKUP", "BEGIN", "BETWEEN", "BREAK", "BY",
-        "CASCADE", "CASE", "CAST", "CATCH", "CHECK", "CLOSE", "COLUMN", "COMMIT", "CONSTRAINT", "CONTINUE", "CONVERT",
-        "CREATE", "CROSS", "CURSOR", "DATABASE", "DEALLOCATE", "DECLARE", "DEFAULT", "DELETE", "DENY", "DESC", "DISTINCT",
-        "DROP", "ELSE", "END", "ESCAPE", "EXCEPT", "EXEC", "EXECUTE", "EXISTS", "FETCH", "FOR", "FOREIGN", "FROM", "FULL",
-        "FUNCTION", "GO", "GOTO", "GRANT", "GROUP", "HAVING", "IDENTITY", "IF", "IN", "INDEX", "INNER", "INSERT",
-        "INTERSECT", "INTO", "IS", "JOIN", "KEY", "LEFT", "LIKE", "MATCHED", "MERGE", "NEXT", "NOCOUNT", "NOLOCK", "NOT",
-        "NULL", "OF", "OFF", "OFFSET", "ON", "ONLY", "OPEN", "OR", "ORDER", "OUTER", "OUTPUT", "OVER", "PARTITION",
-        "PERCENT", "PIVOT", "PRIMARY", "PRINT", "PROC", "PROCEDURE", "RAISERROR", "REFERENCES", "RETURN", "RETURNS",
-        "REVOKE", "RIGHT", "ROLLBACK", "ROWS", "SAVE", "SCHEMA", "SELECT", "SET", "TABLE", "THEN", "THROW", "TIES", "TO",
-        "TOP", "TRAN", "TRANSACTION", "TRIGGER", "TRUNCATE", "TRY", "UNION", "UNIQUE", "UNPIVOT", "UPDATE", "USE",
-        "USING", "VALUES", "VIEW", "WAITFOR", "WHEN", "WHERE", "WHILE", "WITH",
-        "BIGINT", "BINARY", "BIT", "CHAR", "DATE", "DATETIME", "DATETIME2", "DATETIMEOFFSET", "DECIMAL", "FLOAT", "INT",
-        "MAX", "MONEY", "NCHAR", "NTEXT", "NUMERIC", "NVARCHAR", "REAL", "SMALLDATETIME", "SMALLINT", "SMALLMONEY",
-        "SQL_VARIANT", "TEXT", "TIME", "TINYINT", "UNIQUEIDENTIFIER", "VARBINARY", "VARCHAR", "XML",
-    };
+    /// <summary>The SQL Server keywords and type names; other providers carry their own on <see cref="SqlDialect"/>.</summary>
+    public static IReadOnlyCollection<string> KeywordNames => SqlDialect.SqlServer.ReservedWords;
 
-    public static IReadOnlyCollection<string> KeywordNames => Keywords;
-
-    public static bool IsKeyword(string word) => Keywords.Contains(word);
+    public static bool IsKeyword(string word) => SqlDialect.SqlServer.IsReservedWord(word);
 
     private enum State
     {
@@ -45,13 +29,24 @@ public static class SqlTokenizer
         String,
         Bracketed,
         Quoted,
+        DollarString,
     }
 
-    public static SqlTokenKind[][] Classify(IReadOnlyList<string> lines)
+    /// <summary>Classifies each line of a SQL Server script.</summary>
+    public static SqlTokenKind[][] Classify(IReadOnlyList<string> lines) => Classify(lines, SqlDialect.SqlServer);
+
+    /// <summary>
+    /// Classifies each line of a script written for <paramref name="dialect"/>. Postgres reads <c>"..."</c> as a quoted
+    /// identifier, has no <c>[bracketed]</c> names, and reads <c>$$...$$</c> and <c>$tag$...$tag$</c> as one string.
+    /// </summary>
+    public static SqlTokenKind[][] Classify(IReadOnlyList<string> lines, SqlDialect dialect)
     {
+        var postgres = dialect.Provider == DatabaseProvider.Postgres;
+        var keywords = dialect.ReservedWords;
         var result = new SqlTokenKind[lines.Count][];
         var state = State.Code;
         var commentDepth = 0;
+        var dollarTag = string.Empty;
 
         for (var row = 0; row < lines.Count; row++)
         {
@@ -82,6 +77,13 @@ public static class SqlTokenizer
                     case State.Quoted:
                         i = CloseQuoted(line, i, '"', ref state, kinds, SqlTokenKind.Plain);
                         continue;
+                    case State.DollarString:
+                        var closing = line.IndexOf(dollarTag, i, StringComparison.Ordinal);
+                        var stop = closing < 0 ? line.Length : closing + dollarTag.Length;
+                        Fill(kinds, i, stop, SqlTokenKind.String);
+                        i = stop;
+                        if (closing >= 0) state = State.Code;
+                        continue;
                 }
 
                 var previous = i > 0 ? line[i - 1] : ' ';
@@ -104,10 +106,17 @@ public static class SqlTokenizer
                     i += start;
                     state = State.String;
                 }
-                else if (c is '[' or '"')
+                else if (c == '"' || (c == '[' && !postgres))
                 {
                     i++;
                     state = c == '[' ? State.Bracketed : State.Quoted;
+                }
+                else if (postgres && c == '$' && DollarQuote.TryRead(line, i, out var tag))
+                {
+                    Fill(kinds, i, i + tag.Length, SqlTokenKind.String);
+                    i += tag.Length;
+                    state = State.DollarString;
+                    dollarTag = tag;
                 }
                 else if (c == '@')
                 {
@@ -126,7 +135,7 @@ public static class SqlTokenizer
                 {
                     var end = WordEnd(line, i);
                     // After a dot the word is a member (t.date), never a keyword.
-                    if (previous != '.' && Keywords.Contains(line[i..end])) Fill(kinds, i, end, SqlTokenKind.Keyword);
+                    if (previous != '.' && keywords.Contains(line[i..end])) Fill(kinds, i, end, SqlTokenKind.Keyword);
                     i = end;
                 }
                 else

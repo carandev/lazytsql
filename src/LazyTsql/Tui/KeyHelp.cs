@@ -65,11 +65,11 @@ public static class KeyHelp
         new(KeyContext.Schema, "Schema [3]", [
             ("Enter", "expand"),
             ("h", "collapse"),
-            ("s", "SELECT TOP 100"),
+            ("s", "SELECT first 100 rows"),
             ("e", "open definition"),
             ("r", "reload"),
-            ("x", "export bacpac"),
-            ("i", "import bacpac"),
+            ("x", "export .bacpac (MSSQL)"),
+            ("i", "import .bacpac (MSSQL)"),
         ]),
         new(KeyContext.Query, "Query [4]", [
             ("F5", "run selection or all"),

@@ -90,4 +90,40 @@ public class DestructiveStatementScannerTests
     {
         Assert.Empty(DestructiveStatementScanner.FindUnsafeStatements("UPDATE STATISTICS Orders"));
     }
+
+    [Fact]
+    public void FindUnsafeStatements_without_a_dialect_is_SQL_Server()
+    {
+        Assert.Equal("DELETE", Assert.Single(DestructiveStatementScanner.FindUnsafeStatements("DELETE FROM Orders;")).Verb);
+        Assert.Equal("DELETE", Assert.Single(DestructiveStatementScanner.FindUnsafeStatements("DELETE FROM Orders;", SqlDialect.SqlServer)).Verb);
+    }
+
+    [Fact]
+    public void Postgres_skips_a_dollar_quoted_body_where_SQL_Server_reads_statements()
+    {
+        var sql = "SELECT 1; $body$; DELETE FROM Orders; $body$\nSELECT 2;";
+
+        Assert.Empty(DestructiveStatementScanner.FindUnsafeStatements(sql, SqlDialect.Postgres));
+        Assert.Equal("DELETE", Assert.Single(DestructiveStatementScanner.FindUnsafeStatements(sql)).Verb);
+    }
+
+    [Fact]
+    public void Postgres_reads_a_GO_line_inside_a_dollar_quoted_body_as_text()
+    {
+        var sql = "CREATE FUNCTION f() RETURNS void AS $$\nGO\nDELETE FROM Orders;\n$$ LANGUAGE sql;";
+
+        Assert.Empty(DestructiveStatementScanner.FindUnsafeStatements(sql, SqlDialect.Postgres));
+
+        var statement = Assert.Single(DestructiveStatementScanner.FindUnsafeStatements(sql));
+        Assert.Equal(3, statement.Line);
+    }
+
+    [Fact]
+    public void A_quoted_identifier_named_delete_is_not_a_verb_in_either_dialect()
+    {
+        var sql = "SELECT 1;\n\"delete\";";
+
+        Assert.Empty(DestructiveStatementScanner.FindUnsafeStatements(sql, SqlDialect.Postgres));
+        Assert.Empty(DestructiveStatementScanner.FindUnsafeStatements(sql));
+    }
 }

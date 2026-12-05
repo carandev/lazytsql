@@ -9,7 +9,7 @@ import { Tabs, TabItem, Aside } from '@astrojs/starlight/components';
 
 | What | Needed for | Notes |
 | --- | --- | --- |
-| A SQL Server you can reach | Everything | SQL Server 2016 or later, or Azure SQL. Tested against SQL Server 2022. |
+| A SQL Server or PostgreSQL you can reach | Everything | SQL Server 2016 or later or Azure SQL (tested against SQL Server 2022), or PostgreSQL. |
 | ICU (`libicu`) and OpenSSL | Linux only | Present on virtually every distribution. Windows and macOS need nothing. |
 | [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) | Installing with `dotnet tool`, or building | Not needed to run the native binary. |
 | [sqlpackage](https://learn.microsoft.com/sql/tools/sqlpackage/sqlpackage) | Only `.bacpac` export and import | `dotnet tool install -g microsoft.sqlpackage` |

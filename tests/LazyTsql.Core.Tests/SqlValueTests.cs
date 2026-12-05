@@ -91,6 +91,109 @@ public class SqlValueTests
     [Fact]
     public void Bracket_quoting_escapes_closing_brackets() => Assert.Equal("[a]]b]", SqlValue.Quote("a]b"));
 
+    // ---- Postgres ----
+
+    private static readonly SqlDialect Postgres = SqlDialect.Postgres;
+
+    private static string PostgresError(string text, string type)
+    {
+        Assert.False(SqlValue.TryParse(text, type, Postgres, out _, out var error));
+        return error!;
+    }
+
+    [Theory]
+    [InlineData("integer", "42", 42)]
+    [InlineData("bigint", "9000000000", 9000000000L)]
+    [InlineData("smallint", "300", (short)300)]
+    [InlineData("serial", "7", 7)]
+    [InlineData("bigserial", "9000000000", 9000000000L)]
+    [InlineData("real", "2.25", 2.25f)]
+    [InlineData("double precision", "1.5", 1.5)]
+    [InlineData("boolean", "true", true)]
+    [InlineData("boolean", "f", false)]
+    [InlineData("text", " keeps spaces ", " keeps spaces ")]
+    [InlineData("varchar(20)", "x", "x")]
+    public void Postgres_typed_text_becomes_the_value_the_column_reads_back(string type, string text, object expected)
+    {
+        Assert.True(SqlValue.TryParse(text, type, Postgres, out var value, out var error), error);
+        Assert.Equal(expected, value);
+        Assert.Equal(expected.GetType(), value!.GetType());
+    }
+
+    [Fact]
+    public void Postgres_parses_dates_times_uuids_bytes_and_json()
+    {
+        Assert.Equal(12.50m, SqlValue.TryParse("12.50", "numeric(10,2)", Postgres, out var exact, out _) ? exact : null);
+        Assert.Equal(new DateTime(2024, 2, 29), SqlValue.TryParse("2024-02-29", "date", Postgres, out var date, out _) ? date : null);
+        Assert.Equal(
+            new DateTime(2024, 2, 29, 10, 5, 1).AddTicks(1234560),
+            SqlValue.TryParse("2024-02-29 10:05:01.123456", "timestamp", Postgres, out var stamp, out _) ? stamp : null);
+        Assert.Equal(
+            new DateTimeOffset(2024, 2, 29, 10, 5, 1, TimeSpan.FromHours(-5)).AddTicks(1234560),
+            SqlValue.TryParse("2024-02-29 10:05:01.123456-05:00", "timestamptz", Postgres, out var zoned, out _) ? zoned : null);
+        Assert.Equal(new TimeSpan(0, 23, 59, 58, 500), SqlValue.TryParse("23:59:58.5", "time", Postgres, out var time, out _) ? time : null);
+        Assert.Equal(Guid.Parse("0f8fad5b-d9cb-469f-a165-70867728950e"), SqlValue.TryParse("0F8FAD5B-D9CB-469F-A165-70867728950E", "uuid", Postgres, out var uuid, out _) ? uuid : null);
+        Assert.Equal(new byte[] { 0x1F, 0xA0 }, SqlValue.TryParse(@"\x1FA0", "bytea", Postgres, out var bytes, out _) ? bytes : null);
+        Assert.Equal("{\"a\": 1}", SqlValue.TryParse("{\"a\": 1}", "jsonb", Postgres, out var json, out _) ? json : null);
+    }
+
+    [Theory]
+    [InlineData("integer", "4.5", "integer expects a whole number from -2147483648 to 2147483647.")]
+    [InlineData("smallint", "70000", "smallint expects a whole number from -32768 to 32767.")]
+    [InlineData("boolean", "maybe", "boolean expects true or false.")]
+    [InlineData("bytea", @"\x1FA", @"bytea expects hexadecimal bytes such as \x1FA0.")]
+    [InlineData("timestamp", "29/02/2024", "timestamp expects yyyy-MM-dd HH:mm:ss.")]
+    [InlineData("uuid", "abc", "uuid expects a GUID such as 0f8fad5b-d9cb-469f-a165-70867728950e.")]
+    public void Postgres_text_that_does_not_fit_the_type_explains_what_it_expects(string type, string text, string message)
+    {
+        Assert.Equal(message, PostgresError(text, type));
+    }
+
+    [Theory]
+    [InlineData("interval")]
+    [InlineData("tsvector")]
+    [InlineData("point")]
+    public void Postgres_types_without_a_literal_are_not_supported(string type) =>
+        Assert.False(SqlValue.IsSupported(type, Postgres));
+
+    [Fact]
+    public void Postgres_literals_quote_and_format_each_type()
+    {
+        Assert.Equal("NULL", SqlValue.Literal(null, "integer", Postgres));
+        // Postgres has no N prefix: a text literal is always a plain quoted string.
+        Assert.Equal("'it''s ☃'", SqlValue.Literal("it's ☃", "text", Postgres));
+        Assert.Equal("'plain'", SqlValue.Literal("plain", "varchar", Postgres));
+        Assert.Equal("-42", SqlValue.Literal(-42, "integer", Postgres));
+        Assert.Equal("12.50", SqlValue.Literal(12.50m, "numeric(10,2)", Postgres));
+        Assert.Equal("2.25", SqlValue.Literal(2.25f, "real", Postgres));
+        Assert.Equal("1.5", SqlValue.Literal(1.5, "double precision", Postgres));
+        Assert.Equal("true", SqlValue.Literal(true, "boolean", Postgres));
+        Assert.Equal("false", SqlValue.Literal(false, "boolean", Postgres));
+        Assert.Equal("'2024-02-29'", SqlValue.Literal(new DateTime(2024, 2, 29), "date", Postgres));
+        Assert.Equal(
+            "'2024-02-29 10:05:01.123456'",
+            SqlValue.Literal(new DateTime(2024, 2, 29, 10, 5, 1).AddTicks(1234560), "timestamp without time zone", Postgres));
+        // A timestamptz value read back from Postgres is a UTC DateTime: its offset must be written out.
+        Assert.Equal(
+            "'2024-02-29 10:05:01.123456+00:00'",
+            SqlValue.Literal(new DateTime(2024, 2, 29, 10, 5, 1, DateTimeKind.Utc).AddTicks(1234560), "timestamptz", Postgres));
+        Assert.Equal(
+            "'2024-02-29 10:05:01.123456-05:00'",
+            SqlValue.Literal(new DateTimeOffset(2024, 2, 29, 10, 5, 1, TimeSpan.FromHours(-5)).AddTicks(1234560), "timestamp with time zone", Postgres));
+        Assert.Equal("'23:59:58.500000'", SqlValue.Literal(new TimeSpan(0, 23, 59, 58, 500), "time", Postgres));
+        Assert.Equal("'0f8fad5b-d9cb-469f-a165-70867728950e'", SqlValue.Literal(Guid.Parse("0f8fad5b-d9cb-469f-a165-70867728950e"), "uuid", Postgres));
+        Assert.Equal(@"'\x1FA0'", SqlValue.Literal(new byte[] { 0x1F, 0xA0 }, "bytea", Postgres));
+        Assert.Equal(@"'\x'", SqlValue.Literal(Array.Empty<byte>(), "bytea", Postgres));
+        Assert.Equal("'{\"a\": 1}'", SqlValue.Literal("{\"a\": 1}", "jsonb", Postgres));
+    }
+
+    [Fact]
+    public void Postgres_double_quotes_identifiers_and_escapes_embedded_quotes()
+    {
+        Assert.Equal("\"orders\"", SqlValue.Quote("orders", Postgres));
+        Assert.Equal("\"a\"\"b\"", SqlValue.Quote("a\"b", Postgres));
+    }
+
     private static object? Parse(string text, string type)
     {
         Assert.True(SqlValue.TryParse(text, type, out var value, out var error), error);

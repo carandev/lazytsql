@@ -329,4 +329,81 @@ public class SqlCompletionTests
 
         Assert.Equal(["id", "name"], Texts(Suggest("SELECT c.| FROM clients c", catalog)));
     }
+
+    private static SchemaCatalog PostgresCatalog()
+    {
+        var catalog = new SchemaCatalog { Databases = ["shop"] };
+        catalog.SetObjects("shop",
+        [
+            new DbObject("public", "customers", DbObjectKind.Table),
+            new DbObject("public", "orders", DbObjectKind.Table),
+            new DbObject("public", "order details", DbObjectKind.Table),
+            new DbObject("sales", "customer_totals", DbObjectKind.View),
+            new DbObject("public", "get_customers", DbObjectKind.Procedure),
+        ]);
+        catalog.SetColumns("shop", new DbObject("public", "customers", DbObjectKind.Table),
+            [Column("id", "integer"), Column("name", "text"), Column("order total", "numeric")]);
+        return catalog;
+    }
+
+    // '|' marks the cursor, as Suggest does, for a script written for the given dialect.
+    private static CompletionResult SuggestFor(SqlDialect dialect, string script, SchemaCatalog? catalog = null)
+    {
+        var lines = script.Split('\n');
+        var row = Array.FindIndex(lines, line => line.Contains('|'));
+        var column = lines[row].IndexOf('|');
+        lines[row] = lines[row].Remove(column, 1);
+        return SqlCompletion.Suggest(lines, row, column, catalog ?? PostgresCatalog(), "shop", dialect);
+    }
+
+    [Fact]
+    public void Postgres_leaves_out_its_default_schema_public()
+    {
+        var result = SuggestFor(SqlDialect.Postgres, "SELECT * FROM cu|");
+
+        Assert.Equal(2, result.Remove);
+        Assert.Equal(["customers", "sales.customer_totals"], Texts(result));
+    }
+
+    [Fact]
+    public void Postgres_double_quotes_the_names_that_need_it()
+    {
+        Assert.Contains("\"order details\"", Texts(SuggestFor(SqlDialect.Postgres, "SELECT * FROM a\nJOIN ord|")));
+        Assert.Contains("\"order total\"", Texts(SuggestFor(SqlDialect.Postgres, "SELECT c.| FROM public.customers c")));
+    }
+
+    [Fact]
+    public void Postgres_keeps_a_name_another_schema_also_has_qualified()
+    {
+        var catalog = PostgresCatalog();
+        catalog.SetObjects("shop", [new DbObject("public", "orders", DbObjectKind.Table), new DbObject("sales", "orders", DbObjectKind.Table)]);
+
+        Assert.Equal(["public.orders", "sales.orders"], Texts(SuggestFor(SqlDialect.Postgres, "SELECT * FROM ord|", catalog)));
+    }
+
+    [Fact]
+    public void Postgres_suggests_its_own_keywords()
+    {
+        Assert.Contains("LIMIT", Texts(SuggestFor(SqlDialect.Postgres, "LIM|")));
+        Assert.Contains("RETURNING", Texts(SuggestFor(SqlDialect.Postgres, "RET|")));
+        Assert.DoesNotContain("LIMIT", Texts(Suggest("LIM|")));
+    }
+
+    [Fact]
+    public void Postgres_does_not_treat_a_GO_line_as_a_statement_boundary()
+    {
+        var lines = new[] { "SELECT * FROM customers", "GO", "SELECT na" };
+
+        Assert.Contains("name", Texts(SqlCompletion.Suggest(lines, 2, 9, Catalog(), "shop", SqlDialect.Postgres)));
+        Assert.DoesNotContain("name", Texts(SqlCompletion.Suggest(lines, 2, 9, Catalog(), "shop")));
+    }
+
+    [Fact]
+    public void Postgres_does_not_read_a_dollar_quoted_body_as_a_table_reference()
+    {
+        var lines = new[] { "DO $$ DELETE FROM ghost; $$;" };
+
+        Assert.Empty(SqlCompletion.Diagnose(lines, Catalog(), "shop", null, SqlDialect.Postgres));
+        Assert.Equal("Unknown table or view: ghost", Assert.Single(SqlCompletion.Diagnose(lines, Catalog(), "shop", null)).Message);
+    }
 }

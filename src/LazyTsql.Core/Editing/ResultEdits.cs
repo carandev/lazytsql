@@ -27,18 +27,28 @@ public sealed class ResultEdits
     private readonly ResultSet _set;
     private readonly Target?[] _targets;
     private readonly string?[] _reasons;
+    private readonly SqlDialect _dialect;
     private readonly Dictionary<(int Row, int Column), object?> _pending = [];
 
-    private ResultEdits(ResultSet set, Target?[] targets, string?[] reasons)
+    private ResultEdits(ResultSet set, Target?[] targets, string?[] reasons, SqlDialect dialect)
     {
         _set = set;
         _targets = targets;
         _reasons = reasons;
+        _dialect = dialect;
     }
 
     public int Count => _pending.Count;
 
-    public static ResultEdits Create(ResultSet set, IReadOnlyList<SourceColumn> source, string database)
+    /// <summary>Describes a SQL Server result set; the overload with a dialect serves another provider.</summary>
+    public static ResultEdits Create(ResultSet set, IReadOnlyList<SourceColumn> source, string database) =>
+        Create(set, source, database, SqlDialect.SqlServer);
+
+    /// <summary>
+    /// Whether each column of <paramref name="set"/> can be edited for <paramref name="dialect"/>, and why not when it
+    /// cannot. <paramref name="database"/> is the database the query ran in.
+    /// </summary>
+    public static ResultEdits Create(ResultSet set, IReadOnlyList<SourceColumn> source, string database, SqlDialect dialect)
     {
         var count = set.Columns.Count;
         var targets = new Target?[count];
@@ -47,7 +57,7 @@ public sealed class ResultEdits
         if (visible.Count != count || visible.Where((column, i) => (column.Name ?? string.Empty) != set.Columns[i].Name).Any())
         {
             Array.Fill(reasons, "The query's columns changed since it ran. Run it again to edit.");
-            return new ResultEdits(set, targets, reasons);
+            return new ResultEdits(set, targets, reasons, dialect);
         }
 
         var tables = new Dictionary<string, Table>();
@@ -61,15 +71,15 @@ public sealed class ResultEdits
                 continue;
             }
 
-            var table = TableOf(column, database, source, visible, tables);
+            var table = TableOf(column, database, source, visible, tables, dialect);
             reasons[i] = !column.IsUpdatable ? $"{name} cannot be changed: it is an identity, computed or rowversion column."
-                : !SqlValue.IsSupported(column.TypeName) ? $"{name} cannot be changed here: lazytsql cannot write {SqlValue.BaseType(column.TypeName)} values."
+                : !SqlValue.IsSupported(column.TypeName, dialect) ? $"{name} cannot be changed here: lazytsql cannot write {SqlValue.BaseType(column.TypeName)} values."
                 : table.Problem is { } problem ? $"{name} cannot be changed: {problem}"
                 : null;
             if (reasons[i] is null) targets[i] = new Target(table, column.Column, column.TypeName);
         }
 
-        return new ResultEdits(set, targets, reasons);
+        return new ResultEdits(set, targets, reasons, dialect);
     }
 
     /// <summary>Why the column cannot change, or null when it can.</summary>
@@ -96,38 +106,83 @@ public sealed class ResultEdits
     /// <summary>
     /// One UPDATE per changed row of each table, found by the key values the result read. The whole script is one
     /// transaction, rolled back unless every UPDATE changed exactly one row: a row deleted or re-keyed since the query
-    /// ran saves nothing instead of saving part of the changes. It refuses to run inside a transaction already open in
-    /// the session, whose work its rollback would undo and whose later rollback would undo the saved changes.
+    /// ran saves nothing instead of saving part of the changes. On SQL Server the script also refuses to run inside a
+    /// transaction already open in the session, whose work its rollback and the session's later rollback would undo.
+    /// Postgres has no such guard: its opening <c>BEGIN;</c> is a no-op inside a transaction already open, so the script
+    /// joins that transaction and its closing <c>COMMIT;</c> commits the work still pending there as well.
     /// </summary>
     public string Script()
+    {
+        var changes = _pending
+            .OrderBy(change => change.Key.Row).ThenBy(change => change.Key.Column)
+            .GroupBy(change => (change.Key.Row, _targets[change.Key.Column]!.Table), change => change);
+        return _dialect.Provider == DatabaseProvider.Postgres ? PostgresScript(changes) : SqlServerScript(changes);
+    }
+
+    private string SqlServerScript(IEnumerable<IGrouping<(int Row, Table Table), KeyValuePair<(int Row, int Column), object?>>> changes)
     {
         var script = new StringBuilder(
             "IF @@TRANCOUNT > 0 THROW 50000, N'A transaction is open in this session. Commit or roll it back before saving edits.', 1;\n" +
             "BEGIN TRY\n    BEGIN TRANSACTION;\n");
-        var changes = _pending
-            .OrderBy(change => change.Key.Row).ThenBy(change => change.Key.Column)
-            .GroupBy(change => (change.Key.Row, _targets[change.Key.Column]!.Table), change => change);
         foreach (var change in changes)
         {
             var (row, table) = change.Key;
-            var assignments = change.Select(cell =>
-            {
-                var target = _targets[cell.Key.Column]!;
-                return $"{SqlValue.Quote(target.Column)} = {SqlValue.Literal(cell.Value, target.TypeName)}";
-            });
-            var keys = table.Key.Select(key =>
-            {
-                var value = _set.Rows[row][key.Index];
-                return value is null ? $"{SqlValue.Quote(key.Column)} IS NULL" : $"{SqlValue.Quote(key.Column)} = {SqlValue.Literal(value, key.TypeName)}";
-            });
             var message = $"Row {row + 1} no longer matches exactly one row of {table.Name}. Nothing was saved.";
-            script.Append($"    UPDATE {table.Name} SET {string.Join(", ", assignments)} WHERE {string.Join(" AND ", keys)};\n");
-            script.Append($"    IF @@ROWCOUNT <> 1 THROW 50000, {SqlValue.Literal(message, "nvarchar")}, 1;\n");
+            script.Append($"    UPDATE {table.Name} SET {Assignments(change, _dialect)} WHERE {Keys(row, table, _dialect)};\n");
+            script.Append($"    IF @@ROWCOUNT <> 1 THROW 50000, {SqlValue.Literal(message, "nvarchar", _dialect)}, 1;\n");
         }
 
         script.Append("    COMMIT TRANSACTION;\nEND TRY\nBEGIN CATCH\n    IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;\n    THROW;\nEND CATCH;");
         return script.ToString();
     }
+
+    /// <summary>
+    /// The same one-transaction script for Postgres. Its statements run inside one <c>DO</c> block, so each UPDATE's row
+    /// count is read with <c>GET DIAGNOSTICS</c> and a mismatch raises: the exception aborts the transaction, so the
+    /// closing <c>COMMIT</c> rolls everything back instead of saving part of the changes. The block is dollar-quoted with
+    /// a tag no literal in it contains, so a written value holding <c>$$</c> cannot close it early, and the message
+    /// travels as <c>MESSAGE</c> rather than as a format string, so a <c>%</c> in a name is not read as a placeholder.
+    /// </summary>
+    private string PostgresScript(IEnumerable<IGrouping<(int Row, Table Table), KeyValuePair<(int Row, int Column), object?>>> changes)
+    {
+        var body = new StringBuilder("DECLARE\n    affected bigint;\nBEGIN\n");
+        foreach (var change in changes)
+        {
+            var (row, table) = change.Key;
+            var message = $"Row {row + 1} no longer matches exactly one row of {table.Name}. Nothing was saved.";
+            body.Append($"    UPDATE {table.Name} SET {Assignments(change, _dialect)} WHERE {Keys(row, table, _dialect)};\n");
+            body.Append("    GET DIAGNOSTICS affected = ROW_COUNT;\n");
+            body.Append("    IF affected <> 1 THEN\n");
+            body.Append($"        RAISE EXCEPTION USING MESSAGE = {SqlValue.Literal(message, "text", _dialect)};\n");
+            body.Append("    END IF;\n");
+        }
+
+        body.Append("END ");
+        var tag = TagFor(body.ToString());
+        return $"BEGIN;\nDO {tag}\n{body}{tag};\nCOMMIT;";
+    }
+
+    /// <summary>The tag that dollar-quotes <paramref name="body"/>: <c>$lazytsql$</c>, numbered up while a value holds it.</summary>
+    private static string TagFor(string body)
+    {
+        var tag = "$lazytsql$";
+        for (var suffix = 2; body.Contains(tag, StringComparison.Ordinal); suffix++) tag = $"$lazytsql{suffix}$";
+        return tag;
+    }
+
+    private string Assignments(IGrouping<(int Row, Table Table), KeyValuePair<(int Row, int Column), object?>> change, SqlDialect dialect) =>
+        string.Join(", ", change.Select(cell =>
+        {
+            var target = _targets[cell.Key.Column]!;
+            return $"{SqlValue.Quote(target.Column, dialect)} = {SqlValue.Literal(cell.Value, target.TypeName, dialect)}";
+        }));
+
+    private string Keys(int row, Table table, SqlDialect dialect) =>
+        string.Join(" AND ", table.Key.Select(key =>
+        {
+            var value = _set.Rows[row][key.Index];
+            return value is null ? $"{SqlValue.Quote(key.Column, dialect)} IS NULL" : $"{SqlValue.Quote(key.Column, dialect)} = {SqlValue.Literal(value, key.TypeName, dialect)}";
+        }));
 
     /// <summary>After the script ran: the rows take the pending values, so the grid shows what the table now holds.</summary>
     public void Commit()
@@ -136,13 +191,23 @@ public sealed class ResultEdits
         _pending.Clear();
     }
 
-    private static Table TableOf(SourceColumn column, string database, IReadOnlyList<SourceColumn> source, List<SourceColumn> visible, Dictionary<string, Table> tables)
+    private static Table TableOf(
+        SourceColumn column,
+        string database,
+        IReadOnlyList<SourceColumn> source,
+        List<SourceColumn> visible,
+        Dictionary<string, Table> tables,
+        SqlDialect dialect)
     {
-        var name = $"{SqlValue.Quote(column.Database ?? database)}.{SqlValue.Quote(column.Schema ?? "dbo")}.{SqlValue.Quote(column.Table!)}";
+        var schema = column.Schema ?? dialect.DefaultSchema;
+        // Postgres has no cross-database name, so its tables are always schema.table; SQL Server keeps the database.
+        var name = dialect.Provider == DatabaseProvider.Postgres
+            ? $"{SqlValue.Quote(schema, dialect)}.{SqlValue.Quote(column.Table!, dialect)}"
+            : $"{SqlValue.Quote(column.Database ?? database, dialect)}.{SqlValue.Quote(schema, dialect)}.{SqlValue.Quote(column.Table!, dialect)}";
         if (tables.TryGetValue(name, out var known)) return known;
 
         bool SameTable(SourceColumn other) => other.Table == column.Table && other.Schema == column.Schema && other.Database == column.Database;
-        var display = $"{SqlValue.Quote(column.Schema ?? "dbo")}.{SqlValue.Quote(column.Table!)}";
+        var display = $"{SqlValue.Quote(schema, dialect)}.{SqlValue.Quote(column.Table!, dialect)}";
         var keyColumns = source.Where(other => other.IsKey && SameTable(other)).ToList();
         var key = new List<KeyColumn>();
         // Browse mode names every instance of a self-joined or re-read table the same, so a key column listed twice
@@ -159,7 +224,7 @@ public sealed class ResultEdits
                 continue;
             }
 
-            if (!SqlValue.IsSupported(keyColumn.TypeName)) problem ??= $"lazytsql cannot write {SqlValue.BaseType(keyColumn.TypeName)} values of {display}'s key.";
+            if (!SqlValue.IsSupported(keyColumn.TypeName, dialect)) problem ??= $"lazytsql cannot write {SqlValue.BaseType(keyColumn.TypeName)} values of {display}'s key.";
             key.Add(new KeyColumn(index, keyColumn.Column!, keyColumn.TypeName));
         }
 

@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\LazyTsql.Core\LazyTsql.Core.csproj" />
+    <ProjectReference Include="..\LazyTsql.Postgres\LazyTsql.Postgres.csproj" />
     <ProjectReference Include="..\LazyTsql.SqlServer\LazyTsql.SqlServer.csproj" />
   </ItemGroup>
 

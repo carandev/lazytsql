@@ -1,6 +1,6 @@
 ---
 title: Copias de seguridad con .bacpac
-description: Exporta una base de datos completa a un archivo .bacpac e impórtala como una base de datos nueva, desde la TUI o la línea de comandos.
+description: Exporta una base de datos completa de SQL Server a un archivo .bacpac e impórtala como una base de datos nueva, desde la TUI o la línea de comandos.
 ---
 
 Un `.bacpac` contiene una base de datos completa, esquema y datos, en un archivo portable que tanto Azure SQL como SQL Server pueden leer.
@@ -10,6 +10,11 @@ primero:
 ```bash
 dotnet tool install -g microsoft.sqlpackage
 ```
+
+**Solo SQL Server.** Un `.bacpac` es el formato de SQL Server, así que `export`, `import` y las acciones `x`/`i` de la
+TUI funcionan solo con conexiones de SQL Server. En una conexión de PostgreSQL lazytsql las rechaza: imprime
+`lazytsql: export/import (.bacpac) is SQL Server only.` y termina con el código `2`. No incluye un equivalente a
+`pg_dump` ni a `pg_restore`, así que usa esas herramientas por tu cuenta para un respaldo de PostgreSQL.
 
 ## Desde la línea de comandos
 

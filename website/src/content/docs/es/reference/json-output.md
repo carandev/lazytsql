@@ -35,7 +35,7 @@ Todo el JSON es un único documento en stdout, en UTF-8, sin escapar caracteres 
 | `recordsAffected` | Filas modificadas por `INSERT`/`UPDATE`/`DELETE`/`MERGE`, o `-1` cuando no se ejecutó ninguno |
 | `messages[].level` | `error` (severidad mayor que 10) o `info` (`PRINT`, `RAISERROR` con severidad baja) |
 | `messages[].line` | La línea en el **script enviado**, no en el lote |
-| `resultSets[].columns` | Nombres de columna y tipos de SQL Server |
+| `resultSets[].columns` | Nombres de columna y tipos, tal como los escribe el motor conectado |
 | `resultSets[].rows` | Filas como arreglos, en el orden de las columnas |
 | `resultSets[].truncated` | `true` cuando el conjunto de resultados alcanzó `--max-rows` |
 
@@ -51,6 +51,9 @@ Todo el JSON es un único documento en stdout, en UTF-8, sin escapar caracteres 
 | `binary`, `varbinary`, `image` | cadena `"0x..."` |
 | cualquier otro | su forma de texto como cadena |
 
+Estos son los nombres de tipo de SQL Server; un resultado de PostgreSQL informa los suyos (`integer`, `text`,
+`varchar(100)`, `numeric(10,2)`, `boolean`, `timestamptz`, `bytea`).
+
 ## `schema --json`
 
 Objetos de una base de datos:
@@ -60,6 +63,9 @@ Objetos de una base de datos:
 ```
 
 `kind` es `table`, `view`, `procedure` o `function`.
+
+El ejemplo es SQL Server, donde un nombre sin esquema vive en `dbo`; PostgreSQL informa `public` como esquema
+predeterminado, así que allí la misma tabla es `schema public.users --json`.
 
 Columnas de una tabla o vista (`schema dbo.users --json`):
 

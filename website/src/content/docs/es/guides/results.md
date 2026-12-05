@@ -35,12 +35,33 @@ BEGIN CATCH
 END CATCH;
 ```
 
+En PostgreSQL el script que genera es `BEGIN`, un bloque `DO` y `COMMIT`: el conteo de filas tiene que leerse dentro
+de un cuerpo procedural, así que cada `UPDATE` va seguido de una comprobación
+`GET DIAGNOSTICS affected = ROW_COUNT` que lanza una excepción cuando no afectó exactamente una fila, y la excepción
+revierte la transacción:
+
+```sql
+BEGIN;
+DO $$
+DECLARE
+    affected bigint;
+BEGIN
+    UPDATE "public"."customers" SET "name" = 'Anna' WHERE "id" = 1;
+    GET DIAGNOSTICS affected = ROW_COUNT;
+    IF affected <> 1 THEN
+        RAISE EXCEPTION 'Row 1 no longer matches exactly one row of "public"."customers". Nothing was saved.';
+    END IF;
+END $$;
+COMMIT;
+```
+
 ### Qué se puede editar
 
-La primera vez que editas, lazytsql le pregunta a SQL Server de dónde viene cada columna
-(`sp_describe_first_result_set` en modo browse), compilando la consulta sin volver a ejecutarla. Una celda se puede
-cambiar cuando su columna se lee de una tabla y el resultado incluye **todas las columnas de la llave primaria o única
-de esa tabla**, así cada cambio identifica exactamente una fila. Una consulta sobre una vista edita la tabla base de la vista.
+La primera vez que editas, lazytsql le pregunta al servidor de dónde viene cada columna, compilando la consulta sin
+volver a ejecutarla (`sp_describe_first_result_set` en modo browse en SQL Server, los metadatos de columna
+`SchemaOnly`/`KeyInfo` de PostgreSQL). Una celda se puede cambiar cuando su columna se lee de una tabla y el resultado
+incluye **todas las columnas de la llave primaria o única de esa tabla**, así cada cambio identifica exactamente una
+fila. Una consulta sobre una vista edita la tabla base de la vista.
 
 Quedan de solo lectura, con el motivo en el panel de mensajes:
 
@@ -58,8 +79,8 @@ Quedan de solo lectura, con el motivo en el panel de mensajes:
 - El script es una sola transacción. Si una fila se borró o su llave cambió desde que se ejecutó la consulta, el
   `UPDATE` no encuentra ninguna fila, la transacción se revierte y **no se guarda nada**.
 - Ante cualquier error, los cambios siguen pendientes para que puedas corregirlos o deshacerlos.
-- No se guarda mientras haya una transacción tuya abierta en la sesión (`BEGIN TRANSACTION`): revertir el guardado
-  desharía también tu trabajo. Confírmala o reviértela antes.
+- En SQL Server no se guarda mientras haya una transacción tuya abierta en la sesión (`BEGIN TRANSACTION`): revertir
+  el guardado desharía también tu trabajo. Confírmala o reviértela antes.
 - El script queda en el [registro de actividad](/lazytsql/es/guides/activity-log/).
 - Ejecutar otra consulta o salir con ediciones sin guardar pregunta antes.
 

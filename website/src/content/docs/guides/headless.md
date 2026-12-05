@@ -13,14 +13,25 @@ lazytsql query -c dev -q "SELECT TOP 5 * FROM dbo.users" --json
 lazytsql query -c dev -f migration.sql                                  # GO batches, stops at the first failing batch
 lazytsql query -c dev -q "SELECT * FROM dbo.users" --csv > users.csv    # rows on stdout, messages on stderr
 echo "SELECT 1" | lazytsql query -c dev --json                          # SQL from stdin
+lazytsql query -c pg -q "SELECT * FROM public.users LIMIT 5" --json     # a PostgreSQL profile
 ```
 
 The SQL comes from `-q`, else `-f`, else stdin when it is redirected. Batches run in order and stop at the first one
 with an error, exactly as in the TUI.
 
+A saved connection brings its engine with it. A raw string says it with its form or with `--provider`, so a PostgreSQL
+keyword string needs the option:
+
+```bash
+lazytsql query -c 'Host=localhost;Port=5432;Database=app;Username=app;Password=${PG_PASSWORD}' \
+  --provider postgres -q "SELECT 1"
+lazytsql query -c 'postgres://app@localhost:5432/app' -q "SELECT 1"      # the URI is PostgreSQL by itself
+```
+
 | Option | Meaning | Default |
 | --- | --- | --- |
 | `-c`, `--connection` | Saved name or raw connection string | `$LAZYTSQL_CONNECTION` |
+| `--provider` | Engine of a raw connection string: `sqlserver` or `postgres` | `sqlserver` |
 | `-d`, `--database` | Database to switch to before running | The connection's |
 | `-m`, `--max-rows` | Rows per result set; must be at least 1 | 1000 |
 | `-t`, `--timeout` | Command timeout in seconds | 30 |
@@ -29,7 +40,8 @@ with an error, exactly as in the TUI.
 ## Output formats
 
 - **Text** (default): result sets as aligned tables (columns capped at 40 characters) and messages in sqlcmd format,
-  `Msg 208, Level 16, Line 3: Invalid object name 'nope'.`
+  `Msg 208, Level 16, Line 3: Invalid object name 'nope'.` PostgreSQL messages keep that layout, with the number taken
+  from the class of the SQLSTATE (its first two digits) and the level mapped onto SQL Server's scale.
 - **JSON** (`--json`): one document with every batch, its messages and result sets. The shape is in the
   [JSON reference](/lazytsql/reference/json-output/). Errors that stop the command, such as a failed login, are
   JSON too: `{"success":false,"error":"..."}`.
@@ -44,15 +56,34 @@ lazytsql schema -c dev -d app --json              # tables, views, procedures, f
 lazytsql schema -c dev -d app dbo.users --json    # columns of a table or view
 lazytsql schema -c dev -d app dbo.get_users       # definition of a procedure or function
 lazytsql schema -c dev -d app users               # no schema means dbo
+lazytsql schema -c pg -d app public.users --json  # no schema means public in PostgreSQL
 ```
+
+## Dialect differences
+
+lazytsql sends the SQL as written and only changes what it writes itself:
+
+| What | SQL Server | PostgreSQL |
+| --- | --- | --- |
+| Batch separator | `GO` and `GO n` separate batches | No `GO`: the whole script is one batch, so an error stops the rest |
+| Schema of an unqualified name | `dbo` | `public` |
+| Identifier quotes | `[name]` | `"name"` |
+
+The TUI's `s` key writes the engine's own syntax too (`SELECT TOP (100)` or `LIMIT 100`). `.bacpac` export and import
+are the exception: they exist only for SQL Server, so a PostgreSQL connection refuses them with exit code `2`.
 
 ## Connections
 
 ```bash
 lazytsql connections list
 lazytsql connections add dev 'Server=...;Password=${DEV_DB_PASSWORD}'
+lazytsql connections add pg 'postgres://app:${PG_PASSWORD}@localhost:5432/app'
 lazytsql connections remove dev
 ```
+
+`connections add` has no `--provider`: it saves a SQL Server profile, unless the string is a `postgres://` or
+`postgresql://` URI, which is PostgreSQL by itself. A PostgreSQL profile from a keyword string is added in the TUI,
+where the dialog has a *Provider* selector.
 
 ## Exit codes
 
@@ -60,7 +91,7 @@ lazytsql connections remove dev
 | --- | --- |
 | `0` | Success |
 | `1` | The SQL ran and at least one batch had an error, or sqlpackage failed |
-| `2` | Usage error, unknown command, or the connection failed |
+| `2` | Usage error, unknown command, the connection failed, or `export`/`import` on a PostgreSQL connection |
 
 ## Using it from a coding agent
 

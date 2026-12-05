@@ -1,3 +1,5 @@
+using LazyTsql.Core;
+
 namespace LazyTsql.Cli;
 
 public sealed class CliException(string message) : Exception(message);
@@ -60,5 +62,21 @@ public sealed class CliArguments
         return int.TryParse(value, out var number) && number > 0
             ? number
             : throw new CliException($"Option '{longName}' expects a positive integer, got '{value}'.");
+    }
+
+    /// <summary>Engine to run against: <c>--provider sqlserver|postgres</c>, SQL Server when absent.</summary>
+    public DatabaseProvider GetProvider(string longName, DatabaseProvider defaultValue = DatabaseProvider.SqlServer) =>
+        GetProvider(longName, longName, defaultValue);
+
+    public DatabaseProvider GetProvider(string shortName, string longName, DatabaseProvider defaultValue)
+    {
+        var value = Get(shortName, longName);
+        if (value is null) return defaultValue;
+        return value.ToLowerInvariant() switch
+        {
+            "sqlserver" => DatabaseProvider.SqlServer,
+            "postgres" => DatabaseProvider.Postgres,
+            _ => throw new CliException($"Option '{longName}' expects 'sqlserver' or 'postgres', got '{value}'."),
+        };
     }
 }

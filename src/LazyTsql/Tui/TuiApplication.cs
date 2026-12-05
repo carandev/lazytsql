@@ -7,7 +7,7 @@ namespace LazyTsql.Tui;
 
 public static class TuiApplication
 {
-    public static int Run(IDatabaseConnector connector, IBacpacTool bacpac, FileConnectionStore store, ActivityLog activity, string? initialConnection, string? scriptPath, string? directory = null)
+    public static int Run(Func<DatabaseProvider, IDatabaseConnector> connectors, IBacpacTool bacpac, FileConnectionStore store, ActivityLog activity, DatabaseProvider initialProvider, string? initialConnection, string? scriptPath, string? directory = null)
     {
         // Resolve before the terminal switches to the alternate screen so errors stay readable.
         var connectionString = initialConnection is null && Environment.GetEnvironmentVariable(ConnectionResolver.EnvironmentVariable) is null
@@ -25,7 +25,7 @@ public static class TuiApplication
             driver.Clipboard = new TerminalClipboard(SystemClipboard.Default(), driver.Clipboard);
         }
 
-        using var view = new MainView(connector, bacpac, store, activity, FolderStore.Default());
+        using var view = new MainView(connectors, bacpac, store, activity, FolderStore.Default());
         // The files panel shows the saved folders; a folder given here is saved too, and a script's folder shows for
         // this session only.
         view.ShowSavedFolders();
@@ -34,7 +34,7 @@ public static class TuiApplication
         if (script is { } opened) view.OpenScript(opened.Script, opened.Text);
         view.CheckForUpdatesOnStart(token => UpdateCheck.Default(Environment.GetEnvironmentVariable)
             .MessageAsync(typeof(TuiApplication).Assembly.GetName().Version ?? new Version(0, 0, 0), Environment.ProcessPath, token));
-        if (connectionString is not null) view.ConnectOnStart(connectionString, ConnectionResolver.DisplayName(initialConnection, store));
+        if (connectionString is not null) view.ConnectOnStart(connectionString, ConnectionResolver.DisplayName(initialConnection, store), initialProvider);
         KeySequenceGuard.Run(app, view);
         return 0;
     }

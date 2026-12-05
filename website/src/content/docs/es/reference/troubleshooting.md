@@ -8,6 +8,7 @@ description: Errores comunes y cómo resolverlos.
 | `lazytsql: command not found` después de `dotnet tool install` | Agrega `~/.dotnet/tools` a tu `PATH` y abre una terminal nueva. |
 | `Globalization Invariant Mode is not supported` o errores de ICU en Linux | Instala ICU: `sudo apt install libicu-dev` (Debian/Ubuntu) o `sudo dnf install libicu` (Fedora). |
 | `The certificate chain was issued by an authority that is not trusted` | El servidor usa un certificado autofirmado. Para un servidor de desarrollo, agrega `TrustServerCertificate=true` a la cadena de conexión; para cualquier otro caso, instala en su lugar la autoridad de certificación del servidor. |
+| `SSL Mode=Verify CA` falla contra un servidor PostgreSQL con un certificado autofirmado | El certificado del servidor no lo firma una autoridad en la que confíes: agrega su CA a tus raíces de confianza, o usa `SSL Mode=Require` en un servidor de desarrollo, que cifra sin comprobar el certificado. |
 | `Environment variable 'X' referenced in the connection string is not set` | La cadena de conexión hace referencia a `${X}`; expórtala antes de ejecutar lazytsql. |
 | `sqlpackage not found` | `dotnet tool install -g microsoft.sqlpackage`, o define `LAZYTSQL_SQLPACKAGE` con su ruta. |
 | `Ctrl+V` no pega nada en Linux | lazytsql lee el portapapeles con `wl-paste` (Wayland), `xclip` o `xsel`; instala alguno (`wl-clipboard` en Wayland), o usa el pegado de la terminal (`Ctrl+Shift+V`). |

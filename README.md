@@ -1,8 +1,9 @@
 # lazytsql
 
-A lazygit-style terminal client for SQL Server: browse the schema, write T-SQL with completion from your database,
-run it, page through results and export them, all from the keyboard. It also has a headless mode with JSON output
-for scripts and coding agents. It ships as a single native binary you can copy to the server that hosts the database.
+A lazygit-style terminal client for SQL Server and PostgreSQL: browse the schema, write SQL with completion from your
+database, run it, page through results and export them, all from the keyboard. It also has a headless mode with JSON
+output for scripts and coding agents. It ships as a single native binary you can copy to the server that hosts the
+database.
 
 **Documentation: <https://carandev.github.io/lazytsql/> · [en español](https://carandev.github.io/lazytsql/es/)**
 
@@ -21,10 +22,10 @@ for scripts and coding agents. It ships as a single native binary you can copy t
 
 | What | Needed for | Notes |
 | --- | --- | --- |
-| A SQL Server you can reach | Everything | SQL Server 2016 or later, or Azure SQL. Tested against SQL Server 2022. |
+| A SQL Server or a PostgreSQL you can reach | Everything | SQL Server 2016 or later or Azure SQL (tested against SQL Server 2022), or PostgreSQL. |
 | ICU (`libicu`) and OpenSSL | Linux only | Present on virtually every distribution. Windows and macOS need nothing. |
 | [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) | Installing with `dotnet tool`, or building | Not needed to run the native binary. |
-| [sqlpackage](https://learn.microsoft.com/sql/tools/sqlpackage/sqlpackage) | Only `.bacpac` export and import | `dotnet tool install -g microsoft.sqlpackage` |
+| [sqlpackage](https://learn.microsoft.com/sql/tools/sqlpackage/sqlpackage) | Only `.bacpac` export and import, which is SQL Server only | `dotnet tool install -g microsoft.sqlpackage` |
 
 ## Install
 
@@ -92,6 +93,13 @@ The result is a single file of about 21 MB. Native AOT only compiles for the OS 
 
    You can also add it from the TUI: run `lazytsql`, press `a` in the connections panel and fill in the form.
 
+   PostgreSQL works the same way. Pick *PostgreSQL* in the dialog's *Provider* selector, or save a `postgres://` URI
+   from the command line, because the URI already says which engine it is:
+
+   ```bash
+   lazytsql connections add pg 'postgres://app:${PG_PASSWORD}@localhost:5432/app'
+   ```
+
 2. Open the TUI connected to it:
 
    ```bash
@@ -145,10 +153,10 @@ as `.git`.
 | `/`, then `n` / `N` | Files | Search folders and scripts at any depth, like vim: type to jump, `Enter` keeps the match, `Esc` goes back; `n`/`N` move to the next/previous match |
 | `r` | Files | Refresh after files change on disk; saving a new script refreshes it too |
 | `Enter`, `h` / `l` | Schema | Expand or collapse |
-| `s` | Schema | `SELECT TOP (100)` from the selected table or view |
+| `s` | Schema | `SELECT TOP (100)` (SQL Server) or `LIMIT 100` (PostgreSQL) from the selected table or view |
 | `e` | Schema | Open the selected procedure or function definition in the editor |
 | `r` | Schema | Reload the schema and the completion names |
-| `x` / `i` | Schema | Export the selected database to a `.bacpac` / import a `.bacpac` as a new database |
+| `x` / `i` | Schema | Export the selected database to a `.bacpac` / import a `.bacpac` as a new database (SQL Server only) |
 | `Ctrl+C` / `Ctrl+X` | Query, text fields | Copy / cut the selection (the current line when nothing is selected) to the system clipboard |
 | `Ctrl+V` | Query, text fields | Paste the system clipboard (the terminal's own paste, usually `Ctrl+Shift+V`, works too) |
 | `Tab` / `Ctrl+Space` | Query | Accept / open the completion list (`Esc` closes it); `↑` / `↓` pick a suggestion |
@@ -163,14 +171,28 @@ as `.git`.
 
 ### Connections
 
-Panel `[1]` lists the saved profiles. The add/edit dialog accepts either a raw connection string or individual
-fields (server, port, database, SQL login or integrated authentication, encryption); switch with `←`/`→` + `Space`
-on *Mode*. Strings with settings the form cannot show stay in connection string mode. When the connection names a
-database, the schema tree shows only that database; otherwise it lists every database you can access.
+Panel `[1]` lists the saved profiles. Every profile belongs to an engine, chosen in the dialog's *Provider* selector
+(*SQL Server* or *PostgreSQL*); a profile saved before this option existed is SQL Server, so an existing
+`connections.json` keeps working.
+
+The add/edit dialog accepts either a raw connection string or individual fields; switch with `←`/`→` + `Space` on
+*Mode*. *Fields* shows the fields of the profile's engine:
+
+- SQL Server: server, port, database, authentication (SQL login or integrated), user, password, *Encrypt* and
+  *Trust server certificate*.
+- PostgreSQL: host, port (5432 by default), database, user, password and *SSL Mode* (`Disable`, `Allow`, `Prefer`,
+  `Require`, `Verify CA`, `Verify Full`).
+
+Strings with settings the form cannot show stay in connection string mode. A `postgres://` or `postgresql://` URI is
+read as a PostgreSQL connection string wherever a connection string is accepted, so it also works with `-c` and
+`connections add`; in a URI a password with `@`, `:` or `/` must be percent-encoded, and extra settings such as
+`?sslmode=require` are kept. When the connection names a database, the schema tree shows only that database; otherwise
+it lists every database you can access.
 
 ### Writing queries
 
-The editor highlights T-SQL, numbers its lines and completes names from the connected database while you type:
+The editor highlights the SQL of the connected engine, numbers its lines and completes names from the database while
+you type:
 
 | You type | It suggests |
 | --- | --- |
@@ -191,8 +213,23 @@ A synonym behaves like the table or view it points to, in this database or anoth
 completes that table's columns, `JOIN ` suggests its foreign keys, and its unknown columns are underlined. A synonym
 for an object on a linked server is completed by name only.
 
+Completion follows the connection's engine: a `dbo` name is completed without its schema in SQL Server and a `public`
+one in PostgreSQL, identifiers are quoted with `[...]` or with `"..."`, and the keywords and types offered are the
+engine's own (`LIMIT`, `RETURNING`, `ILIKE`, `jsonb`, `uuid` for PostgreSQL). Cross-database names (`archive.dbo.users`)
+and synonyms are SQL Server's; a PostgreSQL connection reaches only the current database.
+
 Saving keeps the file's encoding and line endings, so scripts from SSMS (UTF-16 or UTF-8 with BOM, CRLF) round-trip
 unchanged. Quitting or replacing the editor contents asks first when the open file has unsaved changes.
+
+#### SQL dialects
+
+The script is sent as written; only a few things differ by engine:
+
+| What | SQL Server | PostgreSQL |
+| --- | --- | --- |
+| Batch separator | `GO` and `GO n` separate batches | No `GO`: the whole script runs as one batch |
+| Schema of an unqualified name | `dbo` | `public` |
+| Identifier quotes | `[name]` | `"name"` |
 
 ### Results and row limit
 
@@ -247,6 +284,11 @@ lazytsql schema -c dev -d app dbo.get_users       # routine definition
 lazytsql databases -c dev
 lazytsql connections list
 lazytsql connections remove dev
+
+lazytsql query -c pg -q "SELECT * FROM public.users LIMIT 5" --json                  # a PostgreSQL profile
+lazytsql query -c 'Host=localhost;Port=5432;Database=app;Username=app;Password=x' \
+  --provider postgres -q "SELECT 1"                                                 # a raw keyword string
+lazytsql schema -c pg -d app public.users --json                                    # columns
 ```
 
 | Option | Meaning |
@@ -255,6 +297,7 @@ lazytsql connections remove dev
 | `-d`, `--database` | Database to use |
 | `-m`, `--max-rows` | Rows per result set (default 1000) |
 | `-t`, `--timeout` | Command timeout in seconds (default 30) |
+| `--provider` | Engine of the connection: `sqlserver` (default) or `postgres`. A saved profile remembers its own engine and a `postgres://` URI says it by itself. |
 | `--json` / `--csv` | Output format; text by default |
 
 Exit codes: `0` success, `1` SQL errors, `2` usage or connection errors.
@@ -272,7 +315,9 @@ values are `0x...` strings.
 
 ## Backups with .bacpac
 
-A `.bacpac` holds a whole database, schema and data. lazytsql runs
+A `.bacpac` holds a whole database, schema and data. It is SQL Server's format, so `export` and `import` (and `x`/`i`
+in the TUI) are SQL Server only: a PostgreSQL connection refuses them with exit code 2 instead of running sqlpackage.
+lazytsql runs
 [sqlpackage](https://learn.microsoft.com/sql/tools/sqlpackage/sqlpackage) for it, so install that first:
 
 ```bash
@@ -319,7 +364,7 @@ cat ~/.local/state/lazytsql/logs/2026-10-28.log
 
 | Setting | Purpose |
 | --- | --- |
-| `$XDG_CONFIG_HOME/lazytsql/connections.json` (default `~/.config/lazytsql/connections.json`) | Saved connections, created with owner-only permissions |
+| `$XDG_CONFIG_HOME/lazytsql/connections.json` (default `~/.config/lazytsql/connections.json`) | Saved connections and the engine each one belongs to, created with owner-only permissions |
 | `$XDG_CONFIG_HOME/lazytsql/folders.json` | The folders shown in the files panel |
 | `$XDG_STATE_HOME/lazytsql/layout` | Panel sizes set with `Alt`+arrows |
 | `${VAR}` inside a connection string | Replaced by that environment variable when connecting, so secrets stay out of the file |
@@ -361,8 +406,17 @@ export LAZYTSQL_TEST_CONNECTION='Server=localhost,14339;User Id=sa;Password=Lazy
 dotnet test
 ```
 
+PostgreSQL integration tests run when `LAZYTSQL_TEST_POSTGRES_CONNECTION` points at a disposable server, in the same
+connection string form:
+
+```bash
+docker run -d --name lazytsql-pg-test -e POSTGRES_PASSWORD=LazyTsql_Dev_2026! -p 54329:5432 postgres:17
+export LAZYTSQL_TEST_POSTGRES_CONNECTION='Host=localhost;Port=54329;Database=postgres;Username=postgres;Password=LazyTsql_Dev_2026!'
+dotnet test
+```
+
 Layout: `LazyTsql.Core` (domain and ports, no dependencies), `LazyTsql.SqlServer` (SqlClient and sqlpackage
-adapters), `LazyTsql` (CLI, JSON/text output, Terminal.Gui TUI).
+adapters), `LazyTsql.Postgres` (Npgsql adapters), `LazyTsql` (CLI, JSON/text output, Terminal.Gui TUI).
 
 ### Releases
 

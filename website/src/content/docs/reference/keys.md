@@ -44,10 +44,10 @@ with `?` (or `F1`).
 | | `Enter` / `Esc` | Keep the match / go back to where you were |
 | | `Backspace` | Delete a character (on an empty search, cancel) |
 | Schema `[3]` | `Enter`, `l` / `h` | Expand / collapse |
-| | `s` | `SELECT TOP (100)` from the selected table or view |
+| | `s` | `SELECT TOP (100)` from the selected table or view in SQL Server, `SELECT ... LIMIT 100` in PostgreSQL |
 | | `e` | Open the selected procedure or function definition |
 | | `r` | Reload the schema and the completion names |
-| | `x` / `i` | Export the selected database to `.bacpac` / import a `.bacpac` |
+| | `x` / `i` | Export the selected database to `.bacpac` / import a `.bacpac` (SQL Server connections only) |
 | Query `[4]` | `F5` | Run the selection or everything |
 | | `Ctrl+K` | Cancel |
 | | `Ctrl+S` | Save |

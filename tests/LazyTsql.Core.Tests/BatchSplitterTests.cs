@@ -73,4 +73,41 @@ public class BatchSplitterTests
 
         Assert.Equal(["SELECT 1", "SELECT 2"], batches.Select(b => b.Text));
     }
+
+    [Fact]
+    public void Split_without_a_dialect_is_SQL_Server()
+    {
+        Assert.Equal(2, BatchSplitter.Split("SELECT 1\nGO\nSELECT 2").Count);
+        Assert.Equal(2, BatchSplitter.Split("SELECT 1\nGO\nSELECT 2", SqlDialect.SqlServer).Count);
+    }
+
+    [Fact]
+    public void Postgres_has_no_GO_separator_so_the_whole_script_is_one_batch()
+    {
+        var sql = "CREATE TABLE t (id integer);\nGO\nSELECT 1;\n  go 5\nSELECT 2;";
+
+        var batch = Assert.Single(BatchSplitter.Split(sql, SqlDialect.Postgres));
+
+        Assert.Equal(sql, batch.Text);
+        Assert.Equal(1, batch.StartLine);
+        Assert.Equal(1, batch.RepeatCount);
+    }
+
+    [Fact]
+    public void Postgres_dollar_quoted_bodies_and_quoted_identifiers_stay_in_the_batch()
+    {
+        var sql = "CREATE FUNCTION f() RETURNS void AS $$\nGO\nBEGIN\n  DELETE FROM t;\nEND\n$$ LANGUAGE plpgsql;\n"
+            + "CREATE FUNCTION g() RETURNS void AS $body$\nGO 3\nSELECT '$body$';\n$body$ LANGUAGE sql;\n"
+            + "SELECT \"GO\" FROM t;";
+
+        var batch = Assert.Single(BatchSplitter.Split(sql, SqlDialect.Postgres));
+
+        Assert.Equal(sql, batch.Text);
+    }
+
+    [Fact]
+    public void Postgres_script_with_only_a_line_break_is_still_one_batch()
+    {
+        Assert.Empty(BatchSplitter.Split("\r\n", SqlDialect.Postgres));
+    }
 }

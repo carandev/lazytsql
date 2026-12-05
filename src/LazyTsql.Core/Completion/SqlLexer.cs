@@ -19,13 +19,23 @@ internal sealed record Token(TokenType Type, string Text, int Row, int Start, in
 /// <summary>Splits a script into the tokens completion needs. Strings, comments, numbers and variables are opaque.</summary>
 internal static class SqlLexer
 {
-    public static List<Token> Tokenize(IReadOnlyList<string> lines, SqlTokenKind[][] kinds)
+    /// <summary>Tokenizes a SQL Server script; <see cref="Tokenize(IReadOnlyList{string}, SqlTokenKind[][], SqlDialect)"/> takes a dialect.</summary>
+    public static List<Token> Tokenize(IReadOnlyList<string> lines, SqlTokenKind[][] kinds) =>
+        Tokenize(lines, kinds, SqlDialect.SqlServer);
+
+    /// <summary>
+    /// Tokenizes a script written for <paramref name="dialect"/>: only a provider with a batch separator gets a
+    /// <see cref="TokenType.Separator"/> for a <c>GO</c> line, and only SQL Server reads <c>[bracketed]</c> names.
+    /// </summary>
+    public static List<Token> Tokenize(IReadOnlyList<string> lines, SqlTokenKind[][] kinds, SqlDialect dialect)
     {
+        var batches = dialect.HasBatchSeparator;
+        var brackets = dialect.Provider == DatabaseProvider.SqlServer;
         var tokens = new List<Token>();
         for (var row = 0; row < lines.Count; row++)
         {
             var line = lines[row];
-            if (line.Trim().Equals("GO", StringComparison.OrdinalIgnoreCase) || line.TrimStart().StartsWith("GO ", StringComparison.OrdinalIgnoreCase))
+            if (batches && (line.Trim().Equals("GO", StringComparison.OrdinalIgnoreCase) || line.TrimStart().StartsWith("GO ", StringComparison.OrdinalIgnoreCase)))
             {
                 tokens.Add(new Token(TokenType.Separator, "GO", row, 0, line.Length));
                 continue;
@@ -42,7 +52,7 @@ internal static class SqlLexer
                     tokens.Add(new Token(TokenType.Other, line[i..end], row, i, end));
                     i = end;
                 }
-                else if (c is '[' or '"')
+                else if (c == '"' || (c == '[' && brackets))
                 {
                     var (text, end) = Delimited(line, i, c == '[' ? ']' : '"');
                     tokens.Add(new Token(TokenType.Word, text, row, i, end, Bracketed: true));

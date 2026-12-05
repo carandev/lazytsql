@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using LazyTsql.Cli;
+using LazyTsql.Core;
 using LazyTsql.Core.Batches;
 using LazyTsql.Core.Connections;
 using LazyTsql.Core.Execution;
@@ -50,6 +51,75 @@ public sealed class CliTests : IDisposable
     }
 
     [Fact]
+    public void Display_name_reads_postgres_host_port_and_database()
+    {
+        var store = Store;
+
+        Assert.Equal("dbhost:5432/shop", ConnectionResolver.DisplayName("Host=dbhost;Port=5432;Database=shop;Username=app;Password=s3cret!", store));
+        Assert.Equal("dbhost/shop", ConnectionResolver.DisplayName("Host=dbhost;Database=shop;Password=s3cret!", store));
+        Assert.Equal("dbhost", ConnectionResolver.DisplayName("Host=dbhost;Password=s3cret!", store));
+        Assert.Equal("connection string", ConnectionResolver.DisplayName("postgres://app:s3cret!@dbhost:5432/shop", store));
+    }
+
+    [Fact]
+    public void Resolver_accepts_postgres_uris_as_raw_connection_strings()
+    {
+        Func<string, string?> env = _ => null;
+
+        Assert.Equal("postgres://app:s3cret!@dbhost:5432/shop", ConnectionResolver.Resolve("postgres://app:s3cret!@dbhost:5432/shop", Store, env));
+        Assert.Equal("postgresql://app@dbhost/shop", ConnectionResolver.Resolve("postgresql://app@dbhost/shop", Store, env));
+    }
+
+    [Fact]
+    public void Provider_option_selects_the_database_provider()
+    {
+        Assert.Equal(DatabaseProvider.Postgres, CliArguments.Parse(["schema", "--provider", "postgres", "public.users"]).GetProvider("--provider"));
+        Assert.Equal(DatabaseProvider.Postgres, CliArguments.Parse(["schema", "--provider", "POSTGRES"]).GetProvider("--provider"));
+        Assert.Equal(DatabaseProvider.SqlServer, CliArguments.Parse(["schema", "--provider", "sqlserver"]).GetProvider("--provider"));
+        Assert.Equal(DatabaseProvider.SqlServer, CliArguments.Parse(["schema", "public.users"]).GetProvider("--provider"));
+        Assert.Equal(DatabaseProvider.Postgres, CliArguments.Parse(["schema"]).GetProvider("--provider", DatabaseProvider.Postgres));
+        var error = Assert.Throws<CliException>(() => CliArguments.Parse(["schema", "--provider", "mysql"]).GetProvider("--provider"));
+        Assert.Contains("mysql", error.Message);
+    }
+
+    [Fact]
+    public void Store_round_trips_the_provider_and_defaults_missing_ones_to_sqlserver()
+    {
+        Store.Upsert(new ConnectionProfile("pg", "Host=dbhost;Database=shop;", Provider: DatabaseProvider.Postgres));
+        Store.Upsert(new ConnectionProfile("legacy", "Server=db;"));
+
+        var loaded = Store.Load().ToDictionary(p => p.Name);
+        Assert.Equal(DatabaseProvider.Postgres, loaded["pg"].Provider);
+        Assert.Equal(DatabaseProvider.SqlServer, loaded["legacy"].Provider);
+
+        // A file written before the computed dialect was kept out of the store still loads.
+        File.WriteAllText(Store.Path, """
+            [
+              { "name": "older", "connectionString": "Server=db;", "dialect": { "provider": 1 } }
+            ]
+            """);
+
+        var deserialized = Assert.Single(Store.Load());
+        Assert.Equal("older", deserialized.Name);
+        Assert.Equal(DatabaseProvider.SqlServer, deserialized.Provider);
+        Assert.Equal(DatabaseProvider.SqlServer, deserialized.Dialect.Provider);
+    }
+
+    [Fact]
+    public void Saved_profile_file_holds_no_computed_dialect()
+    {
+        Store.Upsert(new ConnectionProfile("pg", "Host=dbhost;Database=shop;", Provider: DatabaseProvider.Postgres));
+
+        var json = File.ReadAllText(Store.Path);
+        Assert.DoesNotContain("\"dialect\"", json, StringComparison.OrdinalIgnoreCase);
+        Assert.True(json.Length < 500, json);
+
+        var loaded = Assert.Single(Store.Load());
+        Assert.Equal(DatabaseProvider.Postgres, loaded.Provider);
+        Assert.Equal(DatabaseProvider.Postgres, loaded.Dialect.Provider);
+    }
+
+    [Fact]
     public void Store_round_trips_profiles_with_owner_only_permissions()
     {
         Store.Upsert(new ConnectionProfile("dev", "Server=a;"));
@@ -92,6 +162,51 @@ public sealed class CliTests : IDisposable
         Assert.Equal("Server=fromenv;", ConnectionResolver.Resolve(null, Store, env));
         Assert.Throws<CliException>(() => ConnectionResolver.Resolve("unknown", Store, env));
         Assert.Throws<CliException>(() => ConnectionResolver.Resolve(null, Store, _ => null));
+    }
+
+    [Fact]
+    public void Provider_resolution_follows_the_uri_then_the_profile_then_the_option()
+    {
+        Store.Upsert(new ConnectionProfile("pg", "Host=dbhost;Database=shop;", Provider: DatabaseProvider.Postgres));
+        Store.Upsert(new ConnectionProfile("mssql", "Server=db;"));
+        Func<string, string?> env = _ => null;
+
+        Assert.Equal(DatabaseProvider.Postgres, ConnectionResolver.ResolveProvider("postgres://app@dbhost/shop", Store, env));
+        Assert.Equal(DatabaseProvider.Postgres, ConnectionResolver.ResolveProvider("PostgreSql://app@dbhost/shop", Store, env));
+        Assert.Equal(DatabaseProvider.Postgres, ConnectionResolver.ResolveProvider("PG", Store, env));
+        Assert.Equal(DatabaseProvider.SqlServer, ConnectionResolver.ResolveProvider("mssql", Store, env));
+        // A saved profile decides, even against --provider.
+        Assert.Equal(DatabaseProvider.SqlServer, ConnectionResolver.ResolveProvider("mssql", Store, env, DatabaseProvider.Postgres));
+        // A raw keyword string has no provider of its own: only --provider names it.
+        Assert.Equal(DatabaseProvider.SqlServer, ConnectionResolver.ResolveProvider("Host=dbhost;Database=shop;", Store, env));
+        Assert.Equal(DatabaseProvider.Postgres, ConnectionResolver.ResolveProvider("Host=dbhost;Database=shop;", Store, env, DatabaseProvider.Postgres));
+    }
+
+    [Fact]
+    public void Provider_resolution_falls_back_to_the_environment_connection()
+    {
+        Func<string, string?> env = name => name == ConnectionResolver.EnvironmentVariable ? "postgres://app@dbhost/shop" : null;
+
+        Assert.Equal(DatabaseProvider.Postgres, ConnectionResolver.ResolveProvider(null, Store, env));
+        Assert.Equal(DatabaseProvider.SqlServer, ConnectionResolver.ResolveProvider(null, Store, _ => null));
+        Assert.Equal(DatabaseProvider.Postgres, ConnectionResolver.ResolveProvider(null, Store, _ => null, DatabaseProvider.Postgres));
+    }
+
+    [Fact]
+    public void A_postgres_uri_becomes_the_keyword_string_the_driver_reads()
+    {
+        var normalized = ConnectionResolver.ForOpen("postgres://app:s3cret!@dbhost:5433/shop?sslmode=require", DatabaseProvider.Postgres);
+
+        var builder = new System.Data.Common.DbConnectionStringBuilder { ConnectionString = normalized };
+        Assert.Equal("dbhost", builder["Host"]);
+        Assert.Equal("5433", builder["Port"]);
+        Assert.Equal("shop", builder["Database"]);
+        Assert.Equal("app", builder["Username"]);
+        Assert.Equal("s3cret!", builder["Password"]);
+        Assert.Equal("require", builder["SSL Mode"]);
+        // Anything else is handed over unchanged.
+        Assert.Equal("Server=db1;", ConnectionResolver.ForOpen("Server=db1;", DatabaseProvider.SqlServer));
+        Assert.Equal("Host=dbhost;", ConnectionResolver.ForOpen("Host=dbhost;", DatabaseProvider.Postgres));
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using LazyTsql.Cli;
 using LazyTsql.Core;
 using LazyTsql.Core.Completion;
 using LazyTsql.Core.Editing;
@@ -26,7 +27,7 @@ public sealed class MainView : Runnable
 {
     private const int ConnectionsPanel = 0, FilesPanel = 1, SchemaPanel = 2, QueryPanel = 3, ResultsPanel = 4, MessagesPanel = 5;
 
-    private readonly IDatabaseConnector _connector;
+    private readonly Func<DatabaseProvider, IDatabaseConnector> _connectors;
     private readonly IBacpacTool _bacpac;
     private readonly FileConnectionStore _store;
     private readonly ActivityLog _activity;
@@ -73,11 +74,11 @@ public sealed class MainView : Runnable
     private FileNode? _fileSearchStart;
     private CancellationTokenSource? _fileSearchCancellation;
 
-    public MainView(IDatabaseConnector connector, IBacpacTool bacpac, FileConnectionStore store, ActivityLog activity, FolderStore folders)
+    public MainView(Func<DatabaseProvider, IDatabaseConnector> connectors, IBacpacTool bacpac, FileConnectionStore store, ActivityLog activity, FolderStore folders)
     {
         _activity = activity;
         _folders = folders;
-        _connector = connector;
+        _connectors = connectors;
         _bacpac = bacpac;
         _store = store;
 
@@ -245,8 +246,8 @@ public sealed class MainView : Runnable
             });
         });
 
-    public void ConnectOnStart(string connectionString, string displayName) =>
-        Initialized += (_, _) => Connect(connectionString, displayName);
+    public void ConnectOnStart(string connectionString, string displayName, DatabaseProvider provider) =>
+        Initialized += (_, _) => Connect(connectionString, displayName, SqlDialect.For(provider));
 
     protected override void Dispose(bool disposing)
     {
@@ -689,7 +690,7 @@ public sealed class MainView : Runnable
         {
             // Already on another connection: keep its tab as it is and connect this one in a new tab instead.
             if (_tabs.Current.ConnectionName is { } current && !current.Equals(profile.Name, StringComparison.OrdinalIgnoreCase)) NewTab();
-            Connect(ConnectionStringResolver.Resolve(profile.ConnectionString, Environment.GetEnvironmentVariable), profile.Name);
+            Connect(ConnectionStringResolver.Resolve(profile.ConnectionString, Environment.GetEnvironmentVariable), profile.Name, profile.Dialect);
         }
         catch (InvalidOperationException ex)
         {
@@ -698,13 +699,13 @@ public sealed class MainView : Runnable
     }
 
     /// <summary>Connects the current tab to <paramref name="displayName"/>; other tabs on that profile pick it up too.</summary>
-    private void Connect(string connectionString, string displayName)
+    private void Connect(string connectionString, string displayName, SqlDialect dialect)
     {
         var tab = _tabs.Current;
         RunInBackground(async token =>
         {
             OnUi(() => Log($"Connecting to {displayName}…"));
-            var session = await _connector.OpenAsync(connectionString, token);
+            var session = await _connectors(dialect.Provider).OpenAsync(ConnectionResolver.ForOpen(connectionString, dialect.Provider), token);
             IReadOnlyList<string> databases;
             try
             {
@@ -718,7 +719,7 @@ public sealed class MainView : Runnable
 
             _connections.TryGetValue(displayName, out var previous);
             var catalog = new SchemaCatalog { Databases = databases };
-            var connection = new Connection(session, connectionString, catalog);
+            var connection = new Connection(session, connectionString, catalog, dialect);
             // Closures capture this Connection directly: a later reconnect replaces the dictionary entry, and a load
             // still in flight for the old one writes into a catalog nothing references any more, which is harmless.
             catalog.ObjectsNeeded += database => LoadCatalogObjects(connection, database);
@@ -737,7 +738,7 @@ public sealed class MainView : Runnable
                     (tab.Script, tab.Text, tab.SavedText) = (console, text, text);
                 }
 
-                Log($"Connected to {displayName} (SQL Server {session.ServerVersion}), database {session.CurrentDatabase}.");
+                Log($"Connected to {displayName} ({Engine(dialect)} {session.ServerVersion}), database {session.CurrentDatabase}.");
                 if (tab != _tabs.Current) return;
                 ShowTab();
                 FocusPanel(SchemaPanel);
@@ -880,7 +881,11 @@ public sealed class MainView : Runnable
     private void SelectTopFromTable()
     {
         if (_schema.SelectedObject is not ObjectNode { HasColumns: true } table) return;
-        OpenInNewTab($"SELECT TOP (100) * FROM [{table.Database}].{table.Value.QualifiedName};");
+        var dialect = CurrentConnection()?.Dialect ?? SqlDialect.SqlServer;
+        // Postgres has no cross-database names and limits with LIMIT; SQL Server qualifies with the database and uses TOP.
+        OpenInNewTab(dialect.Provider == DatabaseProvider.Postgres
+            ? $"SELECT * FROM {table.Value.QualifiedNameFor(dialect)} LIMIT 100;"
+            : $"SELECT TOP (100) * FROM [{table.Database}].{table.Value.QualifiedName};");
         RunQuery();
     }
 
@@ -968,7 +973,7 @@ public sealed class MainView : Runnable
     /// <summary>Warns before running an UPDATE or DELETE with no WHERE clause, since it would touch every row.</summary>
     private bool ConfirmUnsafeStatements(QueryTab tab, string script)
     {
-        var unsafeStatements = DestructiveStatementScanner.FindUnsafeStatements(script);
+        var unsafeStatements = DestructiveStatementScanner.FindUnsafeStatements(script, DialectFor(tab.ConnectionName));
         if (unsafeStatements.Count == 0) return true;
 
         var isProduction = _profiles.FirstOrDefault(p => p.Name.Equals(tab.ConnectionName, StringComparison.OrdinalIgnoreCase))?.IsProduction ?? false;
@@ -1050,6 +1055,8 @@ public sealed class MainView : Runnable
             return;
         }
 
+        // EditableResult already checked the results are the current connection's, whose dialect writes the edits.
+        var dialect = CurrentConnection()?.Dialect ?? SqlDialect.SqlServer;
         RunInBackground(async token =>
         {
             IReadOnlyList<SourceColumn> source;
@@ -1065,7 +1072,7 @@ public sealed class MainView : Runnable
 
             OnUi(() =>
             {
-                shown.Edits ??= ResultEdits.Create(shown.Set, source, shown.Database);
+                shown.Edits ??= ResultEdits.Create(shown.Set, source, shown.Database, dialect);
                 ShowEdits(shown);
                 if (_tabs.Current.ResultSets.ElementAtOrDefault(_tabs.Current.ResultIndex) == shown && _results.HasFocus) EditCell(shown, shown.Edits);
             });
@@ -1089,7 +1096,9 @@ public sealed class MainView : Runnable
             return;
         }
 
-        if (!CellEditDialog.Show(App!, shown.Set.Columns[column].Name, edits.TypeName(column), current, out var value)) return;
+        // The same dialect the edits were built with, so the value parses as the column's engine does.
+        var dialect = CurrentConnection()?.Dialect ?? SqlDialect.SqlServer;
+        if (!CellEditDialog.Show(App!, shown.Set.Columns[column].Name, edits.TypeName(column), dialect, current, out var value)) return;
         edits.Set(row, column, value);
         ShowEdits(shown);
     }
@@ -1335,6 +1344,12 @@ public sealed class MainView : Runnable
             return;
         }
 
+        if (connection.Dialect.Provider != DatabaseProvider.SqlServer)
+        {
+            Log(BacpacOnly);
+            return;
+        }
+
         var database = _schema.SelectedObject switch
         {
             DatabaseNode node => node.Name,
@@ -1354,6 +1369,12 @@ public sealed class MainView : Runnable
         if (CurrentConnection() is not { } connection)
         {
             Log("Not connected. Pick a connection in [1] and press Enter.");
+            return;
+        }
+
+        if (connection.Dialect.Provider != DatabaseProvider.SqlServer)
+        {
+            Log(BacpacOnly);
             return;
         }
 
@@ -1451,6 +1472,8 @@ public sealed class MainView : Runnable
         _editor.ForgetVimHistory();
         if (_editor.VimEnabled) _editor.Vim.Reset();
         ShowResultSet(tab.ResultIndex);
+        // The editor highlights and completes in the dialect of the connection the tab is on.
+        _editor.Dialect = DialectFor(tab.ConnectionName);
         if (CurrentConnection() is { } connection) ShowDatabases(connection.Catalog.Databases, connection.Session);
         else _schema.ClearObjects();
         UpdateEditorTitle();
@@ -1795,8 +1818,19 @@ public sealed class MainView : Runnable
     private Connection? CurrentConnection() =>
         _tabs.Current.ConnectionName is { } name && _connections.TryGetValue(name, out var connection) ? connection : null;
 
-    /// <summary>A live connection: its session, the connection string sqlpackage needs (it opens its own), and its catalog.</summary>
-    private sealed record Connection(IDatabaseSession Session, string ConnectionString, SchemaCatalog Catalog);
+    /// <summary>The dialect of the connection a tab is on; SQL Server until that tab connects.</summary>
+    private SqlDialect DialectFor(string? connectionName) =>
+        connectionName is not null && _connections.TryGetValue(connectionName, out var connection) ? connection.Dialect : SqlDialect.SqlServer;
+
+    private static string Engine(SqlDialect dialect) => dialect.Provider == DatabaseProvider.Postgres ? "PostgreSQL" : "SQL Server";
+
+    private const string BacpacOnly = "✗ export/import (.bacpac) is SQL Server only.";
+
+    /// <summary>
+    /// A live connection: its session, the connection string sqlpackage needs (it opens its own), its catalog, and the
+    /// dialect its SQL is written in.
+    /// </summary>
+    private sealed record Connection(IDatabaseSession Session, string ConnectionString, SchemaCatalog Catalog, SqlDialect Dialect);
 
     /// <summary>Every message also goes to the activity log on disk.</summary>
     private void Log(string text)

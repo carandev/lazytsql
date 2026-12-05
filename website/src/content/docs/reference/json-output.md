@@ -35,7 +35,7 @@ All JSON is a single document on stdout, UTF-8, without escaping non-ASCII chara
 | `recordsAffected` | Rows changed by `INSERT`/`UPDATE`/`DELETE`/`MERGE`, or `-1` when none ran |
 | `messages[].level` | `error` (severity above 10) or `info` (`PRINT`, `RAISERROR` with low severity) |
 | `messages[].line` | The line in the **submitted script**, not in the batch |
-| `resultSets[].columns` | Column names and SQL Server types |
+| `resultSets[].columns` | Column names and types, as the connected engine spells them |
 | `resultSets[].rows` | Rows as arrays, in column order |
 | `resultSets[].truncated` | `true` when the result set hit `--max-rows` |
 
@@ -51,6 +51,9 @@ All JSON is a single document on stdout, UTF-8, without escaping non-ASCII chara
 | `binary`, `varbinary`, `image` | `"0x..."` string |
 | anything else | its text form as a string |
 
+These are SQL Server's type names; a PostgreSQL result reports its own (`integer`, `text`, `varchar(100)`,
+`numeric(10,2)`, `boolean`, `timestamptz`, `bytea`).
+
 ## `schema --json`
 
 Objects of a database:
@@ -60,6 +63,9 @@ Objects of a database:
 ```
 
 `kind` is `table`, `view`, `procedure` or `function`.
+
+The example is SQL Server, where an unqualified name lives in `dbo`; PostgreSQL reports `public` as the default schema
+instead, so the same table is `schema public.users --json` there.
 
 Columns of a table or view (`schema dbo.users --json`):
 

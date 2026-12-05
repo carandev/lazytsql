@@ -5,8 +5,10 @@ description: División en lotes, el ejecutor de scripts, el límite de filas, lo
 
 ## 1. División en lotes
 
-SQL Server ejecuta un *lote* a la vez; `GO` no es T-SQL, sino un separador que entienden las herramientas cliente. El
-`BatchSplitter` de lazytsql (`LazyTsql.Core/Batches`) hace lo mismo que SSMS y sqlcmd:
+SQL Server ejecuta un *lote* a la vez; `GO` no es T-SQL, sino un separador que entienden las herramientas cliente.
+PostgreSQL no tiene separador: todo el script es un solo lote, así que una línea `GO` se le envía al servidor como
+SQL. El `BatchSplitter` de lazytsql (`LazyTsql.Core/Batches`) sigue el dialecto de la conexión; en SQL Server hace
+lo mismo que SSMS y sqlcmd:
 
 - Una línea que solo contiene `GO`, opcionalmente seguido de un número y un comentario, termina un lote:
   `^\s*GO(?:\s+(?<count>\d+))?\s*(?:--.*)?$`, sin distinguir mayúsculas de minúsculas.
@@ -16,6 +18,9 @@ SQL Server ejecuta un *lote* a la vez; `GO` no es T-SQL, sino un separador que e
 - Cada lote recuerda su `StartLine` (base 1) en el script, para que los mensajes puedan señalar la línea correcta.
 - Los lotes que solo contienen espacios en blanco se descartan; los finales de línea se conservan tal como se escribieron.
 
+En PostgreSQL nada se divide, pero sus reglas de comillas igual se escanean: los identificadores `"..."` y los cuerpos
+`$$...$$` o `$tag$...$tag$` son texto, nunca un separador.
+
 ## 2. Ejecución de lotes
 
 `ScriptRunner` ejecuta cada lote `RepeatCount` veces mediante `IDatabaseSession.ExecuteAsync` y produce un
@@ -24,12 +29,13 @@ del primer lote con un error**, como `sqlcmd -b`: un error es cualquier mensaje 
 
 ## 3. Lectura de resultados con un límite
 
-`QueryOptions.MaxRows` (1000 por defecto, 0 para todas las filas) limita cada conjunto de resultados. `SqlServerSession` lee filas hasta
-el límite y marca el conjunto de resultados como truncado. Lo que pasa con el resto depende del lote:
+`QueryOptions.MaxRows` (1000 por defecto, 0 para todas las filas) limita cada conjunto de resultados. `SqlServerSession` y
+`PostgresSession` leen filas hasta el límite y marcan el conjunto de resultados como truncado. Lo que pasa con el resto
+depende del lote:
 
-- **Un `SELECT` aislado** (`SqlBatch.IsSingleQuery`): lazytsql llama a `SqlCommand.Cancel()`, que le indica al servidor que
-  deje de producir filas, e ignora el error de cancelación al cerrar el lector. Un `SELECT *` sobre una tabla de
-  millones de filas responde en milisegundos.
+- **Un `SELECT` aislado** (`SqlBatch.IsSingleQuery`): lazytsql cancela el comando (`SqlCommand.Cancel()`,
+  `NpgsqlCommand.Cancel()`), que le indica al servidor que deje de producir filas, e ignora el error de cancelación al
+  cerrar el lector. Un `SELECT *` sobre una tabla de millones de filas responde en milisegundos.
 - **Cualquier otra cosa**: las filas restantes se leen y se descartan, de modo que las sentencias posteriores del lote (un `INSERT` después
   de un `SELECT`, por ejemplo) igual se ejecutan. Cancelar ahí las abortaría.
 
@@ -40,8 +46,12 @@ la duda responde falso, lo cual siempre es seguro.
 
 ## 4. Mensajes y números de línea
 
-SqlClient informa los mensajes de `PRINT` y de baja severidad mediante `InfoMessage`, y los errores mediante `SqlException`; ambos
-se convierten en `ServerMessage(Text, Number, Severity, LineNumber)`. El número de línea del servidor es relativo al lote, así que
+SqlClient informa los mensajes de `PRINT` y de baja severidad mediante `InfoMessage`, y los errores mediante
+`SqlException`; Npgsql informa los avisos mediante `Notice` y los errores mediante `PostgresException`, con los
+primeros dígitos de su SQLSTATE como número y su posición de carácter convertida en una línea del lote. PostgreSQL no
+tiene número de severidad, así que sus niveles se traducen a la misma escala, donde solo `ERROR` y superiores pasan
+de 10. En cualquier caso el mensaje se convierte en `ServerMessage(Text, Number, Severity, LineNumber)`. El número de
+línea del servidor es relativo al lote, así que
 cada escritor lo convierte en una línea del script con `StartLine + max(LineNumber, 1) - 1`. Por eso los errores en la TUI,
 la salida de texto y el campo `line` del JSON señalan la línea que escribiste.
 

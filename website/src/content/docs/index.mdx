@@ -1,9 +1,9 @@
 ---
 title: lazytsql
-description: A lazygit-style terminal client for SQL Server. Browse the schema, write T-SQL with completion from your database, run it and export the results, all from the keyboard.
+description: A lazygit-style terminal client for SQL Server and PostgreSQL. Browse the schema, write SQL with completion from your database, run it and export the results, all from the keyboard.
 template: splash
 hero:
-  tagline: A lazygit-style terminal client for SQL Server. Browse the schema, write T-SQL with completion from your own database, run it and export the results, all from the keyboard. One native binary, no runtime needed.
+  tagline: A lazygit-style terminal client for SQL Server and PostgreSQL. Browse the schema, write SQL with completion from your own database, run it and export the results, all from the keyboard. One native binary, no runtime needed.
   actions:
     - text: Install
       link: /lazytsql/getting-started/installation/
@@ -26,8 +26,8 @@ import Screen from '../../components/Screen.astro';
 
 <CardGrid>
   <Card title="Completion from your database" icon="pencil">
-    Tables, views, columns, procedures and synonyms come from the server you are connected to. After `JOIN`
-    it suggests the related tables with their foreign key condition already written.
+    Tables, views, columns, procedures and, on SQL Server, synonyms come from the server you are connected to. After
+    `JOIN` it suggests the related tables with their foreign key condition already written.
   </Card>
   <Card title="Keyboard first" icon="seti:shell">
     Six numbered panels like lazygit, vim motions, and a footer that always shows the keys of the panel you are
@@ -46,8 +46,8 @@ import Screen from '../../components/Screen.astro';
     to CSV streams every row to disk instead of memory.
   </Card>
   <Card title="Backups and history" icon="document">
-    Export and import whole databases as `.bacpac`, browse a folder of scripts, and keep a private daily log of
-    every script you ran.
+    Export and import whole SQL Server databases as `.bacpac`, browse a folder of scripts, and keep a private daily
+    log of every script you ran.
   </Card>
 </CardGrid>
 
@@ -76,6 +76,7 @@ Then connect:
 
 ```bash
 lazytsql -c 'Server=localhost,1433;Database=app;User Id=sa;Password=${DB_PASSWORD};TrustServerCertificate=true'
+lazytsql -c 'postgres://app:${DB_PASSWORD}@localhost:5432/app'      # PostgreSQL, no extra option needed
 ```
 
 Every option is in the [installation guide](/lazytsql/getting-started/installation/).

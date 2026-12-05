@@ -1,6 +1,6 @@
 ---
 title: Backups with .bacpac
-description: Export a whole database to a .bacpac file and import it as a new database, from the TUI or the command line.
+description: Export a whole SQL Server database to a .bacpac file and import it as a new database, from the TUI or the command line.
 ---
 
 A `.bacpac` holds a whole database, schema and data, in a portable file that Azure SQL and SQL Server both read.
@@ -10,6 +10,11 @@ that first:
 ```bash
 dotnet tool install -g microsoft.sqlpackage
 ```
+
+**SQL Server only.** A `.bacpac` is SQL Server's format, so `export`, `import` and the TUI's `x`/`i` actions work on
+SQL Server connections only. On a PostgreSQL connection lazytsql refuses them: it prints
+`lazytsql: export/import (.bacpac) is SQL Server only.` and exits with code `2`. It has no built-in `pg_dump` or
+`pg_restore` equivalent, so use those tools yourself for a PostgreSQL backup.
 
 ## From the command line
 

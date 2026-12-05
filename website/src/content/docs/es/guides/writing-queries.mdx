@@ -5,8 +5,8 @@ description: Resaltado de sintaxis, autocompletado desde la base de datos conect
 
 import CompletionScreen from '../../../../components/CompletionScreen.astro';
 
-El editor (panel `4`) resalta T-SQL, numera sus líneas (para encontrar fácil la línea de un error del panel de mensajes)
-y autocompleta nombres de la base de datos a la que estás conectado.
+El editor (panel `4`) resalta el SQL del motor al que estás conectado, numera sus líneas (para encontrar fácil la línea
+de un error del panel de mensajes) y autocompleta nombres de la base de datos a la que estás conectado.
 
 <CompletionScreen />
 
@@ -23,12 +23,13 @@ La lista se abre mientras escribes o borras; `↑` y `↓` se mueven por ella, `
 | `sales.` | Los objetos de ese esquema |
 | `c.` (un alias o una tabla) | Sus columnas, con su tipo |
 | `em` en otro lugar | Columnas de las tablas de la sentencia, sus alias y palabras clave |
-| `archive.` / `archive.dbo.` | Esquemas / objetos de otra base de datos |
+| `archive.` / `archive.dbo.` | Esquemas / objetos de otra base de datos (SQL Server; PostgreSQL no tiene nombres entre bases de datos) |
 
 Detalles que hacen que encaje:
 
 - **`dbo` se omite** cuando no hace falta: `customers`, no `dbo.customers`, a menos que otro esquema tenga un objeto
-  con el mismo nombre.
+  con el mismo nombre. En PostgreSQL el esquema que se omite es `public`, y los nombres van entre comillas dobles,
+  `"..."`, en vez de corchetes.
 - **Un nombre escrito completo se sigue ofreciendo**, en primer lugar, para que lo confirmes con `Tab`.
 - **Las palabras clave siguen tus mayúsculas y minúsculas**: escribir `sel` sugiere `select`, escribir `SEL` sugiere `SELECT`.
 - **Los nombres van entre corchetes solo cuando hace falta**: `[order details]`, `[select]`.
@@ -48,13 +49,15 @@ JOIN |                     -- orders o ON o.customer_id = c.id
 - El alias son las iniciales del nombre de la tabla (`order_lines` → `ol`), numerado cuando ya está en uso (`c2`).
 - Una clave compuesta une todas las columnas: `ON s.order_id = l.order_id AND s.line = l.line`.
 - Después de `ON` con un prefijo vacío, sugiere solo la condición para la tabla que acabas de unir.
-- Una tabla de otra base de datos se escribe con su base de datos: `archive.dbo.customers`.
+- Una tabla de otra base de datos se escribe con su base de datos: `archive.dbo.customers`. PostgreSQL no tiene ese
+  nombre: una conexión llega solo a la base de datos actual.
 
 ### Sinónimos
 
 Un sinónimo se comporta como la tabla o vista a la que apunta, en esta base de datos o en otra del mismo servidor: `c.`
 autocompleta las columnas de esa tabla, `JOIN ` sugiere sus claves foráneas y sus columnas desconocidas se subrayan. Un sinónimo
-de un objeto en un servidor vinculado se autocompleta solo por nombre.
+de un objeto en un servidor vinculado se autocompleta solo por nombre. PostgreSQL no tiene sinónimos, así que allí no
+se sugiere ninguno.
 
 ### Cuándo se cargan los nombres
 
@@ -76,7 +79,7 @@ falsas alarmas, estos nunca se marcan:
 ## Ejecución
 
 `F5` (o `Ctrl+E`) ejecuta la selección si la hay; de lo contrario, todo el script. El script se divide en lotes
-en las líneas `GO`, como hacen SSMS y sqlcmd:
+en las líneas `GO`, como hacen SSMS y sqlcmd; PostgreSQL no tiene `GO`, así que allí todo el script es un solo lote:
 
 - `GO 5` ejecuta el lote cinco veces.
 - `GO` dentro de una cadena, un comentario o un nombre entre corchetes no divide.
@@ -90,7 +93,8 @@ Cómo funciona esto por dentro se explica en [cómo se ejecutan los scripts](/la
 ## SQL generado
 
 En el panel de esquema, `s` reemplaza el editor con `SELECT TOP (100) * FROM [db].[schema].[table];` y lo ejecuta, y
-`e` abre la definición de un procedimiento o función. Ambos preguntan primero cuando el archivo abierto tiene cambios sin guardar, y ambos
+`e` abre la definición de un procedimiento o función. En PostgreSQL la consulta generada es
+`SELECT * FROM "schema"."table" LIMIT 100;`. Ambos preguntan primero cuando el archivo abierto tiene cambios sin guardar, y ambos
 desvinculan el editor del archivo, que queda como estaba guardado.
 
 ## Archivos
