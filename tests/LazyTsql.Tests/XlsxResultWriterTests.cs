@@ -130,6 +130,57 @@ public class XlsxResultWriterTests
         Assert.Equal("Excel sheets hold at most 1048575 rows besides the header. Export to CSV instead.", error.Message);
     }
 
+    [Fact]
+    public void Writes_multiple_result_sets_as_named_sheets()
+    {
+        var first = new ResultSet([new ColumnInfo("id", "int")], [[1]], IsTruncated: false);
+        var second = new ResultSet([new ColumnInfo("name", "nvarchar")], [["Ana"]], IsTruncated: false);
+
+        var output = new MemoryStream();
+        XlsxResultWriter.Write(output, [first, second]);
+        var bytes = output.ToArray();
+
+        using var zip = new ZipArchive(new MemoryStream(bytes), ZipArchiveMode.Read);
+        Assert.Equal(
+            [
+                "[Content_Types].xml", "_rels/.rels", "xl/_rels/workbook.xml.rels", "xl/styles.xml",
+                "xl/workbook.xml", "xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml",
+            ],
+            zip.Entries.Select(e => e.FullName).Order(StringComparer.Ordinal));
+
+        using var wbStream = zip.GetEntry("xl/workbook.xml")!.Open();
+        var sheets = XDocument.Load(wbStream).Descendants(Main + "sheet").Select(s => (string)s.Attribute("name")!).ToList();
+        Assert.Equal(["Result 1", "Result 2"], sheets);
+
+        Assert.Equal([new Cell("A2", null, null, "1")], Sheet(bytes, "xl/worksheets/sheet1.xml")[1]);
+        Assert.Equal([new Cell("A2", "inlineStr", null, "Ana")], Sheet(bytes, "xl/worksheets/sheet2.xml")[1]);
+    }
+
+    [Fact]
+    public void Streamed_multi_sheet_workbook_matches_in_memory_output()
+    {
+        var first = new ResultSet([new ColumnInfo("id", "int")], [[10]], IsTruncated: false);
+        var second = new ResultSet([new ColumnInfo("city", "nvarchar")], [["Lima"]], IsTruncated: false);
+
+        var expected = new MemoryStream();
+        XlsxResultWriter.Write(expected, [first, second]);
+
+        var actual = new MemoryStream();
+        using (var workbook = new XlsxWorkbookWriter(actual))
+        {
+            var s1 = workbook.AddSheet("Result 1");
+            s1.Begin(first.Columns);
+            foreach (var row in first.Rows) s1.Row(row);
+
+            var s2 = workbook.AddSheet("Result 2");
+            s2.Begin(second.Columns);
+            foreach (var row in second.Rows) s2.Row(row);
+        }
+
+        Assert.Equal(Sheet(expected.ToArray(), "xl/worksheets/sheet1.xml"), Sheet(actual.ToArray(), "xl/worksheets/sheet1.xml"));
+        Assert.Equal(Sheet(expected.ToArray(), "xl/worksheets/sheet2.xml"), Sheet(actual.ToArray(), "xl/worksheets/sheet2.xml"));
+    }
+
     private static byte[] Write(ResultSet resultSet)
     {
         var output = new MemoryStream();
@@ -139,10 +190,10 @@ public class XlsxResultWriterTests
 
     private sealed record Cell(string Reference, string? Type, string? Style, string? Value);
 
-    private static List<List<Cell>> Sheet(byte[] bytes)
+    private static List<List<Cell>> Sheet(byte[] bytes, string entryName = "xl/worksheets/sheet1.xml")
     {
         using var zip = new ZipArchive(new MemoryStream(bytes), ZipArchiveMode.Read);
-        using var stream = zip.GetEntry("xl/worksheets/sheet1.xml")!.Open();
+        using var stream = zip.GetEntry(entryName)!.Open();
         return XDocument.Load(stream).Descendants(Main + "row")
             .Select(row => row.Elements(Main + "c").Select(c => new Cell(
                 (string)c.Attribute("r")!,

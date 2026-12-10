@@ -1200,59 +1200,66 @@ public sealed class MainView : Runnable
             return;
         }
 
-        var shown = tab.ResultSets[tab.ResultIndex];
-        if (shown.Set.IsTruncated && shown.Session != CurrentConnection()?.Session)
+        if (ExportDialog.Show(App!, tab.ResultIndex, tab.ResultSets.Count) is not { } options) return;
+
+        var targets = options.Scope == ExportScope.All
+            ? tab.ResultSets.ToList()
+            : [tab.ResultSets[tab.ResultIndex]];
+
+        var truncated = targets.Where(t => t.Set.IsTruncated).ToList();
+        if (truncated.Count > 0)
         {
-            Log("✗ The connection changed since this result was fetched. Run the query again to export every row.");
-            return;
+            var currentSession = CurrentConnection()?.Session;
+            if (truncated.Any(t => t.Session != currentSession))
+            {
+                Log("✗ The connection changed since this result was fetched. Run the query again to export every row.");
+                return;
+            }
+
+            var message = truncated.Count == 1
+                ? $"The grid holds the first {truncated[0].Set.Rows.Count} rows. Exporting every row\nruns the batch at line {truncated[0].Batch.StartLine} again."
+                : $"{truncated.Count} result sets are truncated. Exporting every row\nruns their batches again.";
+            if (!ConfirmDialog.Show(App!, "Export every row", message, "Run again", confirmIsDefault: false))
+            {
+                return;
+            }
         }
 
-        // The grid holds only the fetched rows: every row means running the batch again, which repeats its side effects.
-        if (shown.Set.IsTruncated && !ConfirmDialog.Show(
-                App!,
-                "Export every row",
-                $"The grid holds the first {shown.Set.Rows.Count} rows. Exporting every row\nruns the batch at line {shown.Batch.StartLine} again.",
-                "Run again",
-                confirmIsDefault: false))
+        switch (options.Format)
         {
-            return;
+            case ExportFormat.Clipboard:
+                CopyResultSets(targets);
+                return;
+            case ExportFormat.Xlsx:
+                ExportXlsx(targets);
+                return;
+            case ExportFormat.Csv:
+                ExportCsv(targets);
+                return;
         }
+    }
 
-        var suggested = Path.Combine(Environment.CurrentDirectory, $"results-{DateTime.Now:yyyyMMdd-HHmmss}.csv");
-        var choice = FilePicker.ShowWithOther(App!, "Export CSV (or name it .xlsx for Excel)", "Export", "Copy", suggested, ".csv");
-        if (choice.Other)
-        {
-            CopyResultSet(shown);
-            return;
-        }
+    private void ExportXlsx(List<ShownResult> targets)
+    {
+        var suggested = Path.Combine(Environment.CurrentDirectory, $"results-{DateTime.Now:yyyyMMdd-HHmmss}.xlsx");
+        if (FilePicker.Show(App!, "Export Excel (.xlsx)", "Export", suggested, ".xlsx") is not { } path) return;
 
-        if (choice.Path is not { } path) return;
-        var excel = path.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase);
-
-        if (!shown.Set.IsTruncated)
+        if (targets.All(t => !t.Set.IsTruncated))
         {
             try
             {
-                if (excel)
-                {
-                    using var file = File.Create(path);
-                    Output.XlsxResultWriter.Write(file, shown.Set);
-                }
-                else
-                {
-                    using var writer = CsvFile(path);
-                    Output.CsvResultWriter.Write(writer, shown.Set);
-                }
-
-                Log($"Exported {shown.Set.Rows.Count} rows to {path}.");
+                using var file = File.Create(path);
+                Output.XlsxResultWriter.Write(file, [.. targets.Select(t => t.Set)]);
+                var totalRows = targets.Sum(t => (long)t.Set.Rows.Count);
+                Log(targets.Count == 1
+                    ? $"Exported {totalRows} rows to {path}."
+                    : $"Exported {targets.Count} result sets ({totalRows} rows) to {path}.");
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
             {
-                // An Excel export that stopped at the sheet's row limit would look complete.
-                if (excel) DeletePartial(path);
+                DeletePartial(path);
                 Log($"✗ Export failed: {ex.Message}");
             }
-
             return;
         }
 
@@ -1261,40 +1268,131 @@ public sealed class MainView : Runnable
             OnUi(() => Log("Exporting every row… (Ctrl+K cancels)"));
             try
             {
-                long count;
-                if (excel)
+                long count = 0;
+                await using var file = File.Create(path);
+                using var workbook = new Output.XlsxWorkbookWriter(file);
+                for (var i = 0; i < targets.Count; i++)
                 {
-                    await using var file = File.Create(path);
-                    using var sink = new Output.XlsxRowWriter(file);
-                    count = await shown.Session.StreamResultSetAsync(shown.Batch, shown.Index, sink, new QueryOptions(), token);
-                }
-                else
-                {
-                    await using var writer = CsvFile(path);
-                    count = await shown.Session.StreamResultSetAsync(shown.Batch, shown.Index, new Output.CsvRowWriter(writer), new QueryOptions(), token);
+                    var target = targets[i];
+                    var sheetName = targets.Count == 1 ? "Results" : $"Result {i + 1}";
+                    var sink = workbook.AddSheet(sheetName);
+                    if (!target.Set.IsTruncated)
+                    {
+                        sink.Begin(target.Set.Columns);
+                        foreach (var row in target.Set.Rows) sink.Row(row);
+                        count += target.Set.Rows.Count;
+                    }
+                    else
+                    {
+                        count += await target.Session.StreamResultSetAsync(target.Batch, target.Index, sink, new QueryOptions(), token);
+                    }
                 }
 
-                OnUi(() => Log($"Exported {count} rows to {path}."));
+                OnUi(() => Log(targets.Count == 1
+                    ? $"Exported {count} rows to {path}."
+                    : $"Exported {targets.Count} result sets ({count} rows) to {path}."));
             }
             catch (Exception ex)
             {
-                // A partial file would look like a complete export.
                 DeletePartial(path);
-                // Cancelling stops the command on the server, which SqlClient may report as an error.
                 if (ex is OperationCanceledException || token.IsCancellationRequested) throw new OperationCanceledException(token);
                 OnUi(() => Log($"✗ Export failed: {ex.Message}"));
             }
         }, cancellable: true, queued: "the export");
     }
 
-    /// <summary>Copies the result as CSV, the same text an export writes but without the byte order mark.</summary>
-    private void CopyResultSet(ShownResult shown)
+    private void ExportCsv(List<ShownResult> targets)
     {
-        if (!shown.Set.IsTruncated)
+        var suggested = Path.Combine(Environment.CurrentDirectory, $"results-{DateTime.Now:yyyyMMdd-HHmmss}.csv");
+        if (FilePicker.Show(App!, "Export CSV", "Export", suggested, ".csv") is not { } path) return;
+
+        string PathFor(int index)
+        {
+            if (targets.Count == 1) return path;
+            var dir = Path.GetDirectoryName(path) ?? string.Empty;
+            var name = Path.GetFileNameWithoutExtension(path);
+            var ext = Path.GetExtension(path);
+            return Path.Combine(dir, $"{name}-{index + 1}{ext}");
+        }
+
+        if (targets.All(t => !t.Set.IsTruncated))
+        {
+            var written = new List<string>();
+            try
+            {
+                long totalRows = 0;
+                for (var i = 0; i < targets.Count; i++)
+                {
+                    var targetPath = PathFor(i);
+                    written.Add(targetPath);
+                    using var writer = CsvFile(targetPath);
+                    Output.CsvResultWriter.Write(writer, targets[i].Set);
+                    totalRows += targets[i].Set.Rows.Count;
+                }
+
+                Log(targets.Count == 1
+                    ? $"Exported {totalRows} rows to {path}."
+                    : $"Exported {targets.Count} result sets ({totalRows} rows) to {Path.GetDirectoryName(path)}.");
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+            {
+                foreach (var p in written) DeletePartial(p);
+                Log($"✗ Export failed: {ex.Message}");
+            }
+            return;
+        }
+
+        RunInBackground(async token =>
+        {
+            OnUi(() => Log("Exporting every row… (Ctrl+K cancels)"));
+            var written = new List<string>();
+            try
+            {
+                long count = 0;
+                for (var i = 0; i < targets.Count; i++)
+                {
+                    var target = targets[i];
+                    var targetPath = PathFor(i);
+                    written.Add(targetPath);
+                    await using var writer = CsvFile(targetPath);
+                    if (!target.Set.IsTruncated)
+                    {
+                        Output.CsvResultWriter.Write(writer, target.Set);
+                        count += target.Set.Rows.Count;
+                    }
+                    else
+                    {
+                        count += await target.Session.StreamResultSetAsync(target.Batch, target.Index, new Output.CsvRowWriter(writer), new QueryOptions(), token);
+                    }
+                }
+
+                OnUi(() => Log(targets.Count == 1
+                    ? $"Exported {count} rows to {path}."
+                    : $"Exported {targets.Count} result sets ({count} rows) to {Path.GetDirectoryName(path)}."));
+            }
+            catch (Exception ex)
+            {
+                foreach (var p in written) DeletePartial(p);
+                if (ex is OperationCanceledException || token.IsCancellationRequested) throw new OperationCanceledException(token);
+                OnUi(() => Log($"✗ Export failed: {ex.Message}"));
+            }
+        }, cancellable: true, queued: "the export");
+    }
+
+    /// <summary>Copies the result(s) as CSV, the same text an export writes but without the byte order mark.</summary>
+    private void CopyResultSets(List<ShownResult> targets)
+    {
+        if (targets.All(t => !t.Set.IsTruncated))
         {
             var text = new StringWriter();
-            Output.CsvResultWriter.Write(text, shown.Set);
-            Log(CopyCsv(text.ToString(), shown.Set.Rows.Count));
+            long totalRows = 0;
+            for (var i = 0; i < targets.Count; i++)
+            {
+                if (i > 0) text.Write('\n');
+                Output.CsvResultWriter.Write(text, targets[i].Set);
+                totalRows += targets[i].Set.Rows.Count;
+            }
+            Log(CopyCsv(text.ToString(), totalRows, targets.Count));
             return;
         }
 
@@ -1304,8 +1402,22 @@ public sealed class MainView : Runnable
             try
             {
                 var text = new StringWriter();
-                var count = await shown.Session.StreamResultSetAsync(shown.Batch, shown.Index, new Output.CsvRowWriter(text), new QueryOptions(), token);
-                var result = CopyCsv(text.ToString(), count);
+                long count = 0;
+                for (var i = 0; i < targets.Count; i++)
+                {
+                    if (i > 0) text.Write('\n');
+                    var target = targets[i];
+                    if (!target.Set.IsTruncated)
+                    {
+                        Output.CsvResultWriter.Write(text, target.Set);
+                        count += target.Set.Rows.Count;
+                    }
+                    else
+                    {
+                        count += await target.Session.StreamResultSetAsync(target.Batch, target.Index, new Output.CsvRowWriter(text), new QueryOptions(), token);
+                    }
+                }
+                var result = CopyCsv(text.ToString(), count, targets.Count);
                 OnUi(() => Log(result));
             }
             catch (Exception ex)
@@ -1317,7 +1429,10 @@ public sealed class MainView : Runnable
         }, cancellable: true, queued: "the copy");
     }
 
-    private string CopyCsv(string csv, long rows) => Copy(csv) ? $"Copied {rows} rows to the clipboard as CSV." : CopyFailed;
+    private string CopyCsv(string csv, long rows, int resultSets = 1) =>
+        Copy(csv)
+            ? (resultSets == 1 ? $"Copied {rows} rows to the clipboard as CSV." : $"Copied {resultSets} result sets ({rows} rows) to the clipboard as CSV.")
+            : CopyFailed;
 
     /// <summary>Copies the selected cell, or the cells selected with Shift+arrows as tab-separated rows, showing pending edits.</summary>
     private void CopyCells()

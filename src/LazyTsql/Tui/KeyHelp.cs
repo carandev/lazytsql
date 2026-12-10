@@ -16,6 +16,7 @@ public enum KeyContext
     CellEdit,
     ConnectionForm,
     RowLimit,
+    Export,
     Name,
     Help,
     Vim,
@@ -112,6 +113,13 @@ public static class KeyHelp
             ("Esc", "cancel"),
         ]),
         new(KeyContext.RowLimit, "Row limit", [("Enter", "apply"), ("Esc", "cancel")]),
+        new(KeyContext.Export, "Export", [
+            ("Tab", "next option"),
+            ("← →", "move"),
+            ("Space", "select"),
+            ("Enter", "continue"),
+            ("Esc", "cancel"),
+        ]),
         new(KeyContext.Name, "Database name", [("Enter", "import"), ("Esc", "cancel")]),
         new(KeyContext.Vim, "Query in vim mode [F2]", [
             ("i/a/o", "insert"),
