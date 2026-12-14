@@ -50,4 +50,16 @@ public sealed class ScriptFileTests : IDisposable
         script.Save("SELECT 'á'\n");
         Assert.Equal(Encoding.UTF8.GetBytes("SELECT 'á'\n"), File.ReadAllBytes(path));
     }
+
+    [Fact]
+    public void Saving_creates_directories_that_do_not_exist_yet()
+    {
+        // A connection's console lives in a "consoles" subfolder nobody has created yet on its first save.
+        var path = Path.Combine(_directory, "consoles", "profile.sql");
+
+        var (script, _) = ScriptFile.Open(path);
+        script.Save("SELECT 1\n");
+
+        Assert.Equal("SELECT 1\n", File.ReadAllText(path));
+    }
 }

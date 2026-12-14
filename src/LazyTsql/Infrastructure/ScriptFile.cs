@@ -25,5 +25,9 @@ public sealed record ScriptFile(string Path, Encoding Encoding, string NewLine)
         return (new ScriptFile(fullPath, reader.CurrentEncoding, newLine), text.ReplaceLineEndings("\n"));
     }
 
-    public void Save(string text) => File.WriteAllText(Path, text.ReplaceLineEndings(NewLine), Encoding);
+    public void Save(string text)
+    {
+        Directory.CreateDirectory(System.IO.Path.GetDirectoryName(Path)!);
+        File.WriteAllText(Path, text.ReplaceLineEndings(NewLine), Encoding);
+    }
 }

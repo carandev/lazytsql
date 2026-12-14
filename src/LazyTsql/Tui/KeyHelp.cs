@@ -20,6 +20,8 @@ public enum KeyContext
     Name,
     Help,
     Vim,
+    ListPicker,
+    SaveQuery,
 }
 
 /// <summary>
@@ -76,6 +78,8 @@ public static class KeyHelp
             ("F5", "run selection or all"),
             ("Ctrl+K", "cancel"),
             ("Ctrl+S", "save"),
+            ("Ctrl+Shift+S", "save sel./all to file"),
+            ("Alt+C", "change connection"),
             ("Ctrl+C/X/V", "copy/cut/paste"),
             ("Tab/Ctrl+Space", "complete"),
             ("↑/↓", "pick suggestion"),
@@ -121,6 +125,8 @@ public static class KeyHelp
             ("Esc", "cancel"),
         ]),
         new(KeyContext.Name, "Database name", [("Enter", "import"), ("Esc", "cancel")]),
+        new(KeyContext.ListPicker, "Pick one", [("j/k ↑/↓", "move"), ("Enter", "pick"), ("Esc", "cancel")]),
+        new(KeyContext.SaveQuery, "Save query", [("← →", "choose"), ("Enter", "continue"), ("Esc", "cancel")]),
         new(KeyContext.Vim, "Query in vim mode [F2]", [
             ("i/a/o", "insert"),
             ("v/V", "visual/line"),
@@ -150,7 +156,8 @@ public static class KeyHelp
             KeyContext.Query => "Alt+1-6 panels · F1 help · Ctrl+Q quit",
             KeyContext.Vim => "Ctrl+hjkl panels · F1 help · Ctrl+Q quit",
             KeyContext.FileSearch => null,
-            KeyContext.FilePicker or KeyContext.ConnectionForm or KeyContext.RowLimit or KeyContext.Name or KeyContext.CellEdit => "F1 help",
+            KeyContext.FilePicker or KeyContext.ConnectionForm or KeyContext.RowLimit or KeyContext.Name or KeyContext.CellEdit
+                or KeyContext.ListPicker or KeyContext.SaveQuery => "F1 help",
             KeyContext.Confirm => "? help",
             _ => null,
         };
