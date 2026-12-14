@@ -67,6 +67,10 @@ public sealed class MainView : Runnable
     private readonly HashSet<Key> _replaying = new(ReferenceEqualityComparer.Instance);
     private bool _draining, _recoveryArmed;
     private DateTime _recoveryDeadline;
+    // A console autosaves itself a while after the last keystroke, so a crash or a forgotten Ctrl+S loses little.
+    private static readonly TimeSpan ConsoleAutosaveDelay = TimeSpan.FromSeconds(15);
+    private bool _consoleAutosaveArmed;
+    private DateTime _consoleAutosaveDeadline;
     // The / search of the files panel: the query while typing (null otherwise), its matches for n/N, and where it started.
     private string? _fileQuery;
     private IReadOnlyList<FileNode> _fileMatches = [];
@@ -130,6 +134,7 @@ public sealed class MainView : Runnable
         _hints.SetScheme(Theme.Hints);
         foreach (var panel in _panels) panel.HasFocusChanged += (_, _) => UpdateHints();
         _editor.ContentsChanged += (_, _) => UpdateEditorTitle();
+        _editor.ContentsChanged += (_, _) => ArmConsoleAutosave();
         _editor.EnableCompletion(() => CurrentConnection() is { } connection ? (connection.Catalog, connection.Session.CurrentDatabase) : null);
         _editor.Autocomplete.Scheme = Theme.Popup;
         _editor.Vim.Changed += UpdateHints;
@@ -336,6 +341,8 @@ public sealed class MainView : Runnable
         else if (key == Key.F1) HelpDialog.Show(App!, PanelContext());
         else if (key == Key.F2) SetVimMode(!_editor.VimEnabled);
         else if (key == Key.S.WithCtrl) SaveScript();
+        else if (key == Key.S.WithCtrl.WithShift) SaveQueryToFile();
+        else if (key == Key.C.WithAlt) ChangeConnection();
         else if (key == Key.O.WithCtrl) PromptOpenScript();
         else if (key == Key.W.WithCtrl) CloseTab();
         else if (key == Key.T.WithCtrl) NewTab();
@@ -690,6 +697,35 @@ public sealed class MainView : Runnable
         {
             // Already on another connection: keep its tab as it is and connect this one in a new tab instead.
             if (_tabs.Current.ConnectionName is { } current && !current.Equals(profile.Name, StringComparison.OrdinalIgnoreCase)) NewTab();
+            Connect(ConnectionStringResolver.Resolve(profile.ConnectionString, Environment.GetEnvironmentVariable), profile.Name, profile.Dialect);
+        }
+        catch (InvalidOperationException ex)
+        {
+            Log(ex.Message);
+        }
+    }
+
+    /// <summary>
+    /// Alt+C: picks a saved connection from the editor and reconnects the current tab to it in place, keeping its
+    /// text — unlike <see cref="ConnectSelected"/>, which opens a new tab when the current one is already connected.
+    /// </summary>
+    private void ChangeConnection()
+    {
+        if (_profiles.Count == 0)
+        {
+            Log("No saved connections. Focus [1] and press 'a' to add one.");
+            return;
+        }
+
+        var labels = _profiles.Select(p => p.IsProduction ? $"⚠ {p.Name} (production)" : p.Name).ToList();
+        var current = _tabs.Current.ConnectionName;
+        var selected = current is null ? 0 : Math.Max(0, _profiles.ToList().FindIndex(p => p.Name.Equals(current, StringComparison.OrdinalIgnoreCase)));
+        if (ListPickerDialog.Show(App!, "Change connection", "Connect", labels, selected) is not { } index) return;
+
+        var profile = _profiles[index];
+        if (profile.Name.Equals(current, StringComparison.OrdinalIgnoreCase)) return;
+        try
+        {
             Connect(ConnectionStringResolver.Resolve(profile.ConnectionString, Environment.GetEnvironmentVariable), profile.Name, profile.Dialect);
         }
         catch (InvalidOperationException ex)
@@ -1577,6 +1613,50 @@ public sealed class MainView : Runnable
         _tabs.Current.Cursor = _editor.InsertionPoint;
     }
 
+    /// <summary>
+    /// After <see cref="ConsoleAutosaveDelay"/> of no further edits, every dirty console tab saves itself — not just
+    /// the current one, since switching tabs inside the delay would otherwise leave the one armed for stranded.
+    /// </summary>
+    private void ArmConsoleAutosave()
+    {
+        if (!_tabs.Current.IsConsole || App is null) return;
+        _consoleAutosaveDeadline = DateTime.UtcNow + ConsoleAutosaveDelay;
+        if (_consoleAutosaveArmed) return;
+        _consoleAutosaveArmed = true;
+        App.AddTimeout(ConsoleAutosaveDelay, CheckConsoleAutosave);
+    }
+
+    private bool CheckConsoleAutosave()
+    {
+        var left = _consoleAutosaveDeadline - DateTime.UtcNow;
+        if (left > TimeSpan.Zero)
+        {
+            App?.AddTimeout(left, CheckConsoleAutosave);
+            return false;
+        }
+
+        _consoleAutosaveArmed = false;
+        _tabs.Current.Text = _editor.Text;
+        foreach (var tab in _tabs.All.Where(tab => tab.IsConsole && tab.IsDirty)) AutosaveConsole(tab);
+        return false;
+    }
+
+    /// <summary>Writes a console tab's text to disk without announcing it, the way an explicit Ctrl+S does.</summary>
+    private void AutosaveConsole(QueryTab tab)
+    {
+        if (tab.Script is not { } script) return;
+        try
+        {
+            script.Save(tab.Text);
+            tab.SavedText = tab.Text;
+            if (tab == _tabs.Current) UpdateEditorTitle();
+        }
+        catch (IOException)
+        {
+            // Best-effort: a problem worth telling the user about will show up on the next explicit Ctrl+S.
+        }
+    }
+
     /// <summary>Puts the current tab's text, cursor and last results in the editor and results panel.</summary>
     private void ShowTab()
     {
@@ -1921,6 +2001,54 @@ public sealed class MainView : Runnable
         {
             Log($"✗ Could not save: {ex.Message}");
             return false;
+        }
+    }
+
+    /// <summary>
+    /// Ctrl+Shift+S: writes the selection, or the whole console/script, to a file the user picks — unlike
+    /// <see cref="SaveScript"/>, this never retargets the current tab, so a console stays the console. Starts
+    /// browsing from a saved folder, when there is one, instead of the current directory.
+    /// </summary>
+    private void SaveQueryToFile()
+    {
+        var hasSelection = !string.IsNullOrEmpty(_editor.SelectedText);
+        var scope = SaveQueryScope.All;
+        if (hasSelection)
+        {
+            if (SaveQueryDialog.Show(App!, _editor.SelectedText.Length) is not { } chosen) return;
+            scope = chosen;
+        }
+
+        var text = scope == SaveQueryScope.Selection ? _editor.SelectedText : _editor.Text;
+        var folders = _folders.Load();
+        string startDirectory;
+        if (folders.Count == 0)
+        {
+            startDirectory = Environment.CurrentDirectory;
+        }
+        else if (folders.Count == 1)
+        {
+            startDirectory = folders[0];
+        }
+        else
+        {
+            if (ListPickerDialog.Show(App!, "Save to folder", "Choose", [.. folders], 0) is not { } index) return;
+            startDirectory = folders[index];
+        }
+
+        var suggested = Path.Combine(startDirectory, "query.sql");
+        if (FilePicker.Show(App!, "Save query", "Save", suggested, ".sql") is not { } picked) return;
+        try
+        {
+            var script = ScriptFile.Open(picked).Script;
+            if (File.Exists(script.Path) && !ConfirmDialog.Show(App!, "Save query", $"Overwrite {script.Name}?", "Overwrite", confirmIsDefault: false)) return;
+            script.Save(text);
+            Log($"Saved {script.Path}.");
+            ReloadFiles();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            Log($"✗ Could not save: {ex.Message}");
         }
     }
 
