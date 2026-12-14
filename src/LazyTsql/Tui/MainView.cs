@@ -115,7 +115,7 @@ public sealed class MainView : Runnable
         _results.Style.ShowHorizontalBottomLine = false;
         _results.Style.HeaderScheme = Theme.TableHeader;
         _results.Style.AlwaysShowHeaders = true;
-        _messages = new TextView { Width = Dim.Fill(), Height = Dim.Fill(), ReadOnly = true, WordWrap = true };
+        _messages = new BoundedTextView { Width = Dim.Fill(), Height = Dim.Fill(), ReadOnly = true, WordWrap = true };
 
         var connectionsPanel = Panel("[1] Connections", _connectionsList, 0, 0, Dim.Percent(28), Dim.Percent(20));
         var filesPanel = Panel("[2] Files · o to add", _files, 0, Pos.Bottom(connectionsPanel), Dim.Percent(28), Dim.Percent(30));
