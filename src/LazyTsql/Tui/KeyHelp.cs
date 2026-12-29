@@ -94,6 +94,7 @@ public static class KeyHelp
             ("y", "copy cell(s)"),
             ("x", "export CSV/xlsx, copy"),
             ("m", "row limit"),
+            ("f", "follow foreign key"),
             ("h j k l", "move"),
         ]),
         new(KeyContext.Messages, "Messages [6]", [("j/k", "scroll")]),

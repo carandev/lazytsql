@@ -171,6 +171,7 @@ as `.git`.
 | `y` | Results | Copy the selected cell; select several with `Shift`+arrows (`Ctrl+A` for all) to copy them as tab-separated rows |
 | `x` | Results | Export the current result set to CSV or Excel (`.xlsx`) with every row, or copy it as CSV (`Alt+C` in the dialog) |
 | `m` | Results | Row limit: how many rows each result set fetches, or `all` |
+| `f` | Results | Follow the selected cell's foreign key: opens and runs, in a new tab, a `SELECT` of the row it references (asks which key when the column is in several) |
 
 ### Connections
 
