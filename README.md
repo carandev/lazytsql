@@ -136,6 +136,9 @@ as `.git`.
 | `F5` / `Ctrl+E` | Anywhere | Run the selection, or the whole script batch by batch (`GO`, `GO n`) |
 | `Ctrl+K` | Anywhere | Cancel the running query, export or import, and everything queued after it |
 | `Ctrl+O` / `Ctrl+S` | Anywhere | Open / save a `.sql` file; the title shows `*` while there are unsaved changes |
+| `Alt+S` / `Ctrl+Shift+S` | Anywhere | Save the selection, the script last run or the whole query to a `.sql` file you choose, without retargeting the tab (`Ctrl+Shift+S` only where the terminal tells it apart from `Ctrl+S`) |
+| `Alt+C` | Anywhere | Reconnect the current tab to another saved connection; with several databases, asks which to use, starting on the first that is not a system one |
+| `Alt+D` | Anywhere | Switch the current connection to another database (tabs on the same connection follow) |
 | `Ctrl+T` / `Ctrl+W` | Anywhere | New query tab / close the current one (asks first if it has unsaved changes; the last tab leaves an empty editor) |
 | `Alt+PageDown` / `Alt+PageUp` | Anywhere | Next / previous query tab; the query title shows its position (`2/3`) |
 | `?` / `F1` | Anywhere | Keys of the focused panel; `a` in the help switches to every key |

@@ -341,8 +341,10 @@ public sealed class MainView : Runnable
         else if (key == Key.F1) HelpDialog.Show(App!, PanelContext());
         else if (key == Key.F2) SetVimMode(!_editor.VimEnabled);
         else if (key == Key.S.WithCtrl) SaveScript();
-        else if (key == Key.S.WithCtrl.WithShift) SaveQueryToFile();
+        // Alt+S too: most terminals send Ctrl+Shift+S as plain Ctrl+S.
+        else if (key == Key.S.WithCtrl.WithShift || key == Key.S.WithAlt) SaveQueryToFile();
         else if (key == Key.C.WithAlt) ChangeConnection();
+        else if (key == Key.D.WithAlt) ChangeDatabase();
         else if (key == Key.O.WithCtrl) PromptOpenScript();
         else if (key == Key.W.WithCtrl) CloseTab();
         else if (key == Key.T.WithCtrl) NewTab();
@@ -777,9 +779,64 @@ public sealed class MainView : Runnable
                 Log($"Connected to {displayName} ({Engine(dialect)} {session.ServerVersion}), database {session.CurrentDatabase}.");
                 if (tab != _tabs.Current) return;
                 ShowTab();
-                FocusPanel(SchemaPanel);
+                // Several databases: pick the one to work in right away, starting on the first that is not a system one.
+                if (databases.Count > 1) ChooseDatabase(tab, connection, afterConnect: true);
+                else FocusPanel(QueryPanel);
             });
         }, cancellable: true, queued: $"connecting to {displayName}");
+    }
+
+    /// <summary>Alt+D: switches the current tab's connection to another database; tabs on the same connection follow.</summary>
+    private void ChangeDatabase()
+    {
+        if (CurrentConnection() is not { } connection)
+        {
+            Log("Not connected. Pick a connection in [1] and press Enter, or Alt+C.");
+            return;
+        }
+
+        if (connection.Session.ConfiguredDatabase is { } configured)
+        {
+            Log($"This connection is scoped to {configured}; edit it with 'e' in [1] to reach other databases.");
+            return;
+        }
+
+        ChooseDatabase(_tabs.Current, connection, afterConnect: false);
+    }
+
+    /// <summary>
+    /// Asks which database to use. Right after connecting it starts on the first non-system database, and cancelling
+    /// leaves the schema panel to pick from; otherwise it starts on the current one.
+    /// </summary>
+    private void ChooseDatabase(QueryTab tab, Connection connection, bool afterConnect)
+    {
+        var databases = connection.Catalog.Databases;
+        if (databases.Count == 0) return;
+        var provider = connection.Dialect.Provider;
+        var current = connection.Session.CurrentDatabase;
+        var selected = afterConnect
+            ? DatabaseChoice.DefaultIndex(databases, current, provider)
+            : Math.Max(0, databases.ToList().IndexOf(current));
+        var labels = databases.Select(name => DatabaseChoice.IsSystem(name, provider) ? $"{name} (system)" : name).ToList();
+        if (ListPickerDialog.Show(App!, $"Database · {tab.ConnectionName}", "Use", labels, selected) is not { } index)
+        {
+            if (afterConnect) FocusPanel(SchemaPanel);
+            return;
+        }
+
+        var database = databases[index];
+        FocusPanel(QueryPanel);
+        RunInBackground(async token =>
+        {
+            var session = RequireSession(tab);
+            if (session.CurrentDatabase == database) return;
+            await UseDatabaseAsync(session, database, token);
+            OnUi(() =>
+            {
+                UpdateEditorTitle();
+                Log($"Using database {database}.");
+            });
+        }, cancellable: true, queued: $"switching to {database}");
     }
 
     /// <summary>A connection scoped to a database shows only that one; otherwise every accessible database.</summary>
@@ -965,6 +1022,7 @@ public sealed class MainView : Runnable
         if (!ConfirmUnsafeStatements(tab, script)) return;
 
         ReleaseResults(tab);
+        tab.LastRunScript = script;
         _panels[ResultsPanel].Title = _operations.IsBusy ? "[5] Results · queued…" : "[5] Results · running…";
 
         RunInBackground(async token =>
@@ -2011,15 +2069,23 @@ public sealed class MainView : Runnable
     /// </summary>
     private void SaveQueryToFile()
     {
-        var hasSelection = !string.IsNullOrEmpty(_editor.SelectedText);
+        var tab = _tabs.Current;
+        var selection = string.IsNullOrEmpty(_editor.SelectedText) ? null : _editor.SelectedText;
+        // The last run only counts as a choice when it differs from what the other two would save.
+        var lastRun = tab.LastRunScript is { } run && run != selection && run != _editor.Text ? run : null;
         var scope = SaveQueryScope.All;
-        if (hasSelection)
+        if (selection is not null || lastRun is not null)
         {
-            if (SaveQueryDialog.Show(App!, _editor.SelectedText.Length) is not { } chosen) return;
+            if (SaveQueryDialog.Show(App!, selection?.Length, lastRun, tab.IsConsole ? "Whole console" : "Whole query") is not { } chosen) return;
             scope = chosen;
         }
 
-        var text = scope == SaveQueryScope.Selection ? _editor.SelectedText : _editor.Text;
+        var text = scope switch
+        {
+            SaveQueryScope.Selection => selection!,
+            SaveQueryScope.LastRun => lastRun!,
+            _ => _editor.Text,
+        };
         var folders = _folders.Load();
         string startDirectory;
         if (folders.Count == 0)

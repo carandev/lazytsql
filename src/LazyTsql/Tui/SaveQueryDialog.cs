@@ -5,20 +5,24 @@ using Terminal.Gui.Views;
 
 namespace LazyTsql.Tui;
 
-public enum SaveQueryScope { Selection, All }
+public enum SaveQueryScope { Selection, LastRun, All }
 
-/// <summary>Asks whether to save the selected text or the whole buffer, when there is a selection to choose from.</summary>
+/// <summary>Asks whether to save the selected text, the script last run or the whole buffer, when there is a choice.</summary>
 public static class SaveQueryDialog
 {
-    /// <summary>Returns the chosen scope, or null when cancelled.</summary>
-    public static SaveQueryScope? Show(IApplication app, int selectionLength)
+    /// <summary>
+    /// Returns the chosen scope, or null when cancelled. Selection and last run are offered only when given;
+    /// <paramref name="allLabel"/> names the whole buffer.
+    /// </summary>
+    public static SaveQueryScope? Show(IApplication app, int? selectionLength, string? lastRun, string allLabel)
     {
+        var choices = Choices(selectionLength, lastRun, allLabel);
         SaveQueryScope? result = null;
         var dialog = new Dialog
         {
             Title = "Save query",
-            Width = 50,
-            Height = 8,
+            Width = Math.Clamp(choices.Max(choice => choice.Label.Length) + 10, 50, 80),
+            Height = choices.Count + 6,
             BorderStyle = LineStyle.Rounded,
             Data = KeyContext.SaveQuery,
             HotKeySpecifier = Theme.NoHotKey,
@@ -30,7 +34,7 @@ public static class SaveQueryDialog
             Y = 1,
             Orientation = Orientation.Vertical,
             TabBehavior = TabBehavior.NoStop,
-            Labels = [$"Selection ({selectionLength} chars)", "Whole console"],
+            Labels = [.. choices.Select(choice => choice.Label)],
             Value = 0,
         };
         dialog.Add(scope);
@@ -40,7 +44,7 @@ public static class SaveQueryDialog
         ok.Accepting += (_, e) =>
         {
             e.Handled = true;
-            result = (SaveQueryScope)(scope.Value ?? 0);
+            result = choices[scope.Value ?? 0].Scope;
             app.RequestStop(dialog);
         };
         cancel.Accepting += (_, e) =>
@@ -57,5 +61,21 @@ public static class SaveQueryDialog
         KeySequenceGuard.Run(app, dialog);
         dialog.Dispose();
         return result;
+    }
+
+    internal static List<(SaveQueryScope Scope, string Label)> Choices(int? selectionLength, string? lastRun, string allLabel)
+    {
+        var choices = new List<(SaveQueryScope Scope, string Label)>();
+        if (selectionLength is { } length) choices.Add((SaveQueryScope.Selection, $"Selection ({length} chars)"));
+        if (lastRun is not null) choices.Add((SaveQueryScope.LastRun, $"Last run: {Preview(lastRun)}"));
+        choices.Add((SaveQueryScope.All, allLabel));
+        return choices;
+    }
+
+    /// <summary>The script's first non-blank line, shortened to fit one option.</summary>
+    private static string Preview(string script)
+    {
+        var line = script.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? string.Empty;
+        return line.Length > 50 ? line[..49] + "…" : line;
     }
 }

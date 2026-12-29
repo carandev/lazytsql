@@ -29,6 +29,8 @@ public sealed class QueryTab(ScriptFile? script, string text, string savedText)
     public int ResultIndex { get; set; }
     /// <summary>The profile name this tab is connected to, or null; several tabs can share the same one.</summary>
     public string? ConnectionName { get; set; }
+    /// <summary>The script this tab last ran — the selection or the whole text, as sent — so it can be saved later.</summary>
+    public string? LastRunScript { get; set; }
 
     /// <summary>Whether this tab is a connection's default console, rather than an ordinary script.</summary>
     public bool IsConsole => ConnectionName is { } name && Script?.Path == ConnectionConsole.PathFor(name);
