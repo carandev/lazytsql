@@ -12,6 +12,8 @@ namespace LazyTsql.Tui;
 public sealed record ShownResult(ResultSet Set, IDatabaseSession Session, SqlBatch Batch, int Index, string Database)
 {
     public ResultEdits? Edits { get; set; }
+    /// <summary>Where each column comes from, once described for following a foreign key.</summary>
+    public IReadOnlyList<SourceColumn>? Source { get; set; }
 }
 
 /// <summary>

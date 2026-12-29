@@ -395,6 +395,7 @@ public sealed class MainView : Runnable
         else if (_results.HasFocus && key == Key.X) ExportResultSet();
         else if (_results.HasFocus && key.AsRune.Value == 'y') CopyCells();
         else if (_results.HasFocus && key == Key.M) ChangeRowLimit();
+        else if (_results.HasFocus && key == Key.F) FollowForeignKey();
         else handled = false;
 
         key.Handled = handled;
@@ -1228,6 +1229,81 @@ public sealed class MainView : Runnable
         return shown;
     }
 
+    /// <summary>
+    /// f in the results: opens and runs a SELECT of the row the selected cell's foreign key references, in a new tab.
+    /// The columns are described as for editing, compiling the query in the database it ran in, and the foreign keys
+    /// are those of the column's database; a column in several keys asks which to follow.
+    /// </summary>
+    private void FollowForeignKey()
+    {
+        var tab = _tabs.Current;
+        if (tab.ResultSets.ElementAtOrDefault(tab.ResultIndex) is not { } shown)
+        {
+            Log("No results. Run a query first.");
+            return;
+        }
+
+        if (CurrentConnection() is not { } connection || shown.Session != connection.Session)
+        {
+            Log("These results came from another connection. Run the query again to follow its foreign keys.");
+            return;
+        }
+
+        if (shown.Index != 0 || !shown.Batch.IsSingleQuery)
+        {
+            Log("Only the results of a lone SELECT can follow a foreign key. Select it in the editor and run just that.");
+            return;
+        }
+
+        var (row, column) = SelectedCell();
+        if (row < 0 || row >= shown.Set.Rows.Count || column < 0 || column >= shown.Set.Columns.Count) return;
+        var dialect = connection.Dialect;
+        RunInBackground(async token =>
+        {
+            IReadOnlyList<SourceColumn> source;
+            try
+            {
+                source = shown.Source ?? await shown.Session.DescribeResultAsync(shown.Database, shown.Batch, token);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                OnUi(() => Log($"✗ Cannot tell which table these results come from: {ex.Message}"));
+                return;
+            }
+
+            OnUi(() => shown.Source ??= source);
+            if (ForeignKeyNavigation.Source(shown.Set, source, column, shown.Database, out var problem) is not var (_, database))
+            {
+                OnUi(() => Log(problem!));
+                return;
+            }
+
+            var keys = await shown.Session.GetForeignKeysAsync(database, token);
+            var targets = ForeignKeyNavigation.Targets(shown.Set, source, row, column, shown.Database, keys, dialect, out problem);
+            // Postgres names have no database, so the SELECT runs in the one the table is in.
+            if (targets.Count > 0 && dialect.Provider == DatabaseProvider.Postgres) await UseDatabaseAsync(shown.Session, database, token);
+            OnUi(() =>
+            {
+                connection.Catalog.SetForeignKeys(database, keys);
+                if (targets.Count == 0)
+                {
+                    Log(problem!);
+                    return;
+                }
+
+                var target = targets[0];
+                if (targets.Count > 1)
+                {
+                    if (ListPickerDialog.Show(App!, "Follow foreign key", "Open", [.. targets.Select(t => t.Description)], 0) is not { } index) return;
+                    target = targets[index];
+                }
+
+                OpenInNewTab(target.Sql);
+                RunQuery();
+            });
+        }, cancellable: true, queued: "following the foreign key");
+    }
+
     private void RevertCell()
     {
         if (_savingEdits || _tabs.Current.ResultSets.ElementAtOrDefault(_tabs.Current.ResultIndex) is not { Edits: { } edits } shown) return;
@@ -1755,8 +1831,10 @@ public sealed class MainView : Runnable
     /// <summary>Generated SQL opens in a new tab, so it never replaces a query.</summary>
     private void OpenInNewTab(string text)
     {
+        // Generated SQL belongs to the connection it was made from, so its tab runs there too.
+        var connection = _tabs.Current.ConnectionName;
         StoreTab();
-        _tabs.Open(null, text);
+        _tabs.Open(null, text).ConnectionName = connection;
         ShowTab();
     }
 
