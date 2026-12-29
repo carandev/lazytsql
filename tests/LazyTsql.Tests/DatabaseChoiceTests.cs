@@ -41,6 +41,7 @@ public class DatabaseChoiceTests
         Assert.Equal([SaveQueryScope.All], SaveQueryDialog.Choices(null, null, "Whole query").Select(c => c.Scope));
         var all = SaveQueryDialog.Choices(12, "\n  SELECT * FROM t;\nGO", "Whole console");
         Assert.Equal([SaveQueryScope.Selection, SaveQueryScope.LastRun, SaveQueryScope.All], all.Select(c => c.Scope));
-        Assert.Equal("Last run: SELECT * FROM t;", all[1].Label);
+        Assert.Equal("Last run (22 chars)", all[1].Label);
+        Assert.Equal("SELECT * FROM t;", SaveQueryDialog.Preview("\n  SELECT * FROM t;\nGO"));
     }
 }

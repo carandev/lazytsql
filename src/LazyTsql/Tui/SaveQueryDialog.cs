@@ -21,8 +21,8 @@ public static class SaveQueryDialog
         var dialog = new Dialog
         {
             Title = "Save query",
-            Width = Math.Clamp(choices.Max(choice => choice.Label.Length) + 10, 50, 80),
-            Height = choices.Count + 6,
+            Width = lastRun is null ? 50 : Math.Clamp(Preview(lastRun).Length + 16, 50, 80),
+            Height = choices.Count + (lastRun is null ? 7 : 9),
             BorderStyle = LineStyle.Rounded,
             Data = KeyContext.SaveQuery,
             HotKeySpecifier = Theme.NoHotKey,
@@ -32,12 +32,19 @@ public static class SaveQueryDialog
         {
             X = 1,
             Y = 1,
+            Width = Dim.Fill(1),
+            Height = choices.Count,
             Orientation = Orientation.Vertical,
             TabBehavior = TabBehavior.NoStop,
             Labels = [.. choices.Select(choice => choice.Label)],
             Value = 0,
         };
         dialog.Add(scope);
+        if (lastRun is not null)
+        {
+            // Apart from the options, which would take a script's underscores as hotkey markers.
+            dialog.Add(new Label { X = 1, Y = choices.Count + 2, Width = Dim.Fill(1), Text = $"Last run: {Preview(lastRun)}", HotKeySpecifier = Theme.NoHotKey });
+        }
 
         var ok = new Button { Text = "Continue", IsDefault = true };
         var cancel = new Button { Text = "Cancel" };
@@ -67,13 +74,13 @@ public static class SaveQueryDialog
     {
         var choices = new List<(SaveQueryScope Scope, string Label)>();
         if (selectionLength is { } length) choices.Add((SaveQueryScope.Selection, $"Selection ({length} chars)"));
-        if (lastRun is not null) choices.Add((SaveQueryScope.LastRun, $"Last run: {Preview(lastRun)}"));
+        if (lastRun is not null) choices.Add((SaveQueryScope.LastRun, $"Last run ({lastRun.Length} chars)"));
         choices.Add((SaveQueryScope.All, allLabel));
         return choices;
     }
 
     /// <summary>The script's first non-blank line, shortened to fit one option.</summary>
-    private static string Preview(string script)
+    internal static string Preview(string script)
     {
         var line = script.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0) ?? string.Empty;
         return line.Length > 50 ? line[..49] + "…" : line;
