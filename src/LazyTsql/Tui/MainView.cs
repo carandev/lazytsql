@@ -153,7 +153,11 @@ public sealed class MainView : Runnable
             KeySequenceGuard.Skipped += OnSequenceSkipped;
             // The footer follows dialogs too; update after the session stack has changed.
             App.SessionBegun += (_, _) => OnUi(UpdateHints);
-            App.SessionEnded += (_, _) => OnUi(UpdateHints);
+            App.SessionEnded += (_, _) => OnUi(() =>
+            {
+                RestoreNavigationFocus();
+                UpdateHints();
+            });
             ReloadConnections();
             UpdateHints();
         };
@@ -769,6 +773,9 @@ public sealed class MainView : Runnable
 
             OnUi(() =>
             {
+                // What was typed since the tab last showed is only in the editor: keep it, so an edited tab is never
+                // taken for an untouched one nor shown again with its older text.
+                if (tab == _tabs.Current) StoreTab();
                 tab.ConnectionName = displayName;
                 // A tab nobody typed in yet opens straight on that connection's console, like DataGrip's default file.
                 if (tab.IsUntouchedUntitled)
@@ -1888,6 +1895,19 @@ public sealed class MainView : Runnable
         if (_clipboard.Read() is not { Length: > 0 } text) return false;
         App.RaisePasteEvent(text);
         return true;
+    }
+
+    /// <summary>
+    /// After a dialog closes, Terminal.Gui 2.5 records the view under it as focused using its direct focused subview
+    /// (a panel) instead of its most focused one (the editor). Keys still reach the editor through the focus chain, but
+    /// a terminal paste goes to the recorded view, which has nothing to paste into, and was lost until focus moved.
+    /// Focusing the real view again records it.
+    /// </summary>
+    private void RestoreNavigationFocus()
+    {
+        if (App?.TopRunnableView is not View top || top.MostFocused is not { } focused || App.Navigation?.GetFocused() == focused) return;
+        focused.HasFocus = false;
+        focused.SetFocus();
     }
 
     /// <summary>
